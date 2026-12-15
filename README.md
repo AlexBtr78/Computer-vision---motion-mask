@@ -10,6 +10,7 @@ Status: **v1** (homography-based camera compensation + residual flow). Developed
 data/raw/            input videos, named <scene>_<camera>_<duration>.mp4
 src/motion_mask/     registration.py (transformation fit), flow.py (flow + viz), pipeline.py (mask)
 scripts/             run_pipeline.py (command line entry point)
+notebooks/           01_step_by_step.ipynb (one frame pair, one step at a time)
 docs/                notes (course vs external resources)
 outputs/             generated results (git-ignored)
 ```
@@ -41,6 +42,12 @@ Outputs, in `outputs/<video name>/`:
 | `viz.mp4` | 2x2 mosaic: pixel flow arrows / camera-induced flow / independent-motion flow / mask overlay |
 | `stats.csv` | per pair: selected model, matches, inliers, RMS reprojection error, mask ratio |
 | `masks/` | PNG masks (with `--save-pngs`) |
+
+## Notebook: understand each step
+
+`notebooks/01_step_by_step.ipynb` runs the pipeline on a single frame pair, one idea per section, each tagged **Course** (Scene Geometry I / II) or **External**. Results are already saved in the file, so it can be read on GitHub without running anything. To run it: `pip install -r requirements.txt`, then `jupyter notebook notebooks/01_step_by_step.ipynb`.
+
+Easy segment of `indoor_hallway_handheld_30s.mp4`: frames ~70 to ~110 (slow camera, one person moving). From frame ~112 the camera pans fast and the registration becomes fragile.
 
 ## Method (v1)
 
