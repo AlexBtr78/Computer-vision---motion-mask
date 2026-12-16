@@ -10,10 +10,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-import cv2
 import numpy as np
 
-from .blocks import block_match
 from .mask_course import MaskParams, SeedResult, mask_from_seeds, seeds_from_difference
 from .registration import Registration
 from .registration_course import register_course
@@ -41,6 +39,22 @@ def process_pair_course(gray_a, gray_b, mp: MaskParams | None = None,
     return CourseResult(mask, reg, sr)
 
 
+def sequence_masks(srs, regs, mp: MaskParams, window: int = 0, mode: str = "seeds"):
+    """Masks of a sequence of pairs, optionally smoothed in time (idea 3).
+
+    mode='seeds': vote on the seed and weak-evidence maps, then complete each frame with its
+    own edges; mode='masks': complete each frame first, then vote on the masks.
+    Returns a list of uint8 {0,255} masks (mode 'seeds' / no vote) or bool masks ('masks')."""
+    Hs, oks = [r.H for r in regs], [r.ok for r in regs]
+    seeds, weak = [s_.seeds for s_ in srs], [s_.weak for s_ in srs]
+    if window and mode == "seeds":
+        seeds, weak = vote(seeds, Hs, oks, window=window), vote(weak, Hs, oks, window=window)
+    masks = [mask_from_seeds(v, s_.edges.edges, s_.valid, mp, wk) for v, wk, s_ in zip(seeds, weak, srs)]
+    if window and mode == "masks":
+        masks = vote([m > 0 for m in masks], Hs, oks, window=window)
+    return masks
+
+
 def process_sequence_course(grays, mp: MaskParams | None = None, window: int = 2,
                             use_blocks=True, use_lines=True, regs=None):
     """grays: list of N frames.  Returns (per-frame results for pairs 0..N-2, smoothed masks).
@@ -51,9 +65,6 @@ def process_sequence_course(grays, mp: MaskParams | None = None, window: int = 2
     n = len(grays) - 1
     regs = regs or [register_pair(grays[i], grays[i + 1], use_blocks, use_lines) for i in range(n)]
     srs = [seeds_from_difference(grays[i], grays[i + 1], regs[i].H, mp) for i in range(n)]
-    raw = [mask_from_seeds(s.seeds, s.edges.edges, s.valid, mp, s.weak) for s in srs]
-    voted = vote([s.seeds for s in srs], [r.H for r in regs], [r.ok for r in regs], window=window)
-    voted_w = vote([s.weak for s in srs], [r.H for r in regs], [r.ok for r in regs], window=window)
-    smooth = [mask_from_seeds(v, s.edges.edges, s.valid, mp, w) for v, w, s in zip(voted, voted_w, srs)]
-    res = [CourseResult(raw[i], regs[i], srs[i]) for i in range(n)]
-    return res, smooth
+    raw = sequence_masks(srs, regs, mp)
+    smooth = sequence_masks(srs, regs, mp, window, "seeds")
+    return [CourseResult(raw[i], regs[i], srs[i]) for i in range(n)], smooth

@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .lines import transform_lines
+
 MODELS = ("translation", "euclidean", "similarity", "affine", "projective")
 DOF = {"translation": 2, "euclidean": 3, "similarity": 4, "affine": 6, "projective": 8}
 
@@ -36,11 +38,6 @@ def norm_transform(shape) -> np.ndarray:
     h, w = shape[:2]
     s = max(h, w) / 2.0
     return np.array([[1 / s, 0, -w / 2 / s], [0, 1 / s, -h / 2 / s], [0, 0, 1.0]])
-
-
-def _norm_lines(L: np.ndarray, T: np.ndarray) -> np.ndarray:
-    Ln = (np.linalg.inv(T).T @ L.T).T
-    return Ln / np.linalg.norm(Ln[:, :2], axis=1, keepdims=True)
 
 
 def _norm_pts(X: np.ndarray, T: np.ndarray) -> np.ndarray:
@@ -82,11 +79,10 @@ def fit_model(model: str, X: np.ndarray, L: np.ndarray, w: np.ndarray | None = N
     T = norm_transform(shape)
     Ti = np.linalg.inv(T)
     x = _norm_pts(X, T)
-    l = _norm_lines(L, T)
+    l = transform_lines(T, L)                 # lines follow the change of coordinates by T^-T
     w = np.ones(len(x)) if w is None else w
     nx, ny, d = l[:, 0], l[:, 1], l[:, 2]
     px, py = x[:, 0], x[:, 1]
-    n = len(x)
     ridge = ridge * w.sum()
 
     if model == "translation":

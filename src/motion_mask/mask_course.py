@@ -24,7 +24,7 @@ import cv2
 import numpy as np
 
 from .edges import EdgeMap, detect_edges
-from .flow import homography_flow
+from .flow import homography_flow, warp_to_a  # noqa: F401  (warp_to_a re-exported)
 from .pipeline import Params, _clean
 
 
@@ -67,14 +67,10 @@ class SeedResult:
     weak: np.ndarray | None = None   # bool, D above weak_ratio * tau
 
 
-def warp_to_a(gray_b: np.ndarray, H: np.ndarray, shape) -> np.ndarray:
-    h, w = shape
-    return cv2.warpPerspective(gray_b, H, (w, h),
-                               flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
-                               borderMode=cv2.BORDER_REPLICATE)
-
-
-def seeds_from_difference(gray_a, gray_b, H, mp: MaskParams, edges_a: EdgeMap | None = None) -> SeedResult:
+def seeds_from_difference(gray_a, gray_b, H, mp: MaskParams, edges_a: EdgeMap | None = None,
+                          parallax=None) -> SeedResult:
+    """parallax: optional (epipole e, s_max): the difference is also searched along the epipolar
+    line of each pixel (relief.parallax_difference) and the smaller value is kept."""
     h, w = gray_a.shape
     _, valid = homography_flow(H, (h, w))
     valid = cv2.erode(valid.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
@@ -94,6 +90,11 @@ def seeds_from_difference(gray_a, gray_b, H, mp: MaskParams, edges_a: EdgeMap | 
                     continue
                 D = np.minimum(D, np.abs(a - pad[t + dy:t + dy + h, t + dx:t + dx + w]))
     D = cv2.GaussianBlur(D, (0, 0), mp.smooth_sigma)
+    if parallax is not None:
+        from .relief import parallax_difference
+        e, s_max = parallax
+        D_par, _ = parallax_difference(gray_a, gray_b, H, e, s_max, smooth_sigma=mp.smooth_sigma, offset=off)
+        D = np.minimum(D, D_par)
 
     vals = D[valid] if valid.any() else D.ravel()
     med = float(np.median(vals))
@@ -141,7 +142,6 @@ def complete_with_edges(seeds: np.ndarray, edges: np.ndarray, valid: np.ndarray,
     if weak is not None and mp.grow_iters > 0:
         weak_cnt = np.bincount(lab[weak], minlength=n).astype(np.float64)
         frac_weak = weak_cnt / np.maximum(area, 1)
-        k3 = np.ones((3, 3), np.uint8)
         for _ in range(mp.grow_iters):
             acc_d = cv2.dilate(accept[lab].astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
             contact = np.bincount(lab[band & acc_d], minlength=n).astype(np.float64) / np.maximum(band_cnt, 1)

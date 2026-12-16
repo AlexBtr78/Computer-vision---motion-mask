@@ -14,6 +14,7 @@ favourable case for every method; real parallax is only visible on the real vide
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import cv2
 import numpy as np
@@ -121,3 +122,127 @@ def mask_scores(pred: np.ndarray, gt: np.ndarray) -> dict:
     prec = tp / max(1, tp + fp); rec = tp / max(1, tp + fn)
     f1 = 2 * prec * rec / max(1e-9, prec + rec)
     return dict(iou=iou, precision=prec, recall=rec, f1=f1)
+
+
+# ---------------------------------------------------------------------------
+# Scenes with relief: several planes at different depths (plane-induced homographies)
+# ---------------------------------------------------------------------------
+SPRITE = Path(__file__).resolve().parents[2] / "data" / "synthetic" / "person_sprite.png"
+
+
+@dataclass
+class Scene3D:
+    """Camera K[R|t] moving in front of a layered scene (course: x~ ~ K[R|t]X).
+
+    Layers (all fronto-parallel in frame 0, plane z = Z):
+      * background  : the real frame, at Z_bg;
+      * static poles : vertical textured strips at Z_fg (closer: parallax);
+      * moving object: real person cut-out (or a textured / uniform shape) at Z_obj,
+                       translating by obj_speed (metres per frame) in its plane.
+    Every layer moves between frames by its own plane-induced homography
+    H_Pi(t) = K (R_t + t_t n^T / Z) K^-1, so the static poles do NOT follow the background
+    homography: this is the relief that a single H cannot explain.
+    """
+    name: str
+    cam_t: tuple = (0.03, 0.0, 0.0)      # camera centre displacement per frame (m) in frame-0 axes
+    yaw_deg: float = 0.15                # rotation per frame
+    pitch_deg: float = 0.05
+    f: float = 500.0
+    Z_bg: float = 4.0
+    Z_fg: float = 1.6
+    poles: tuple = ((470, 16), (540, 10), (150, 12))   # (x, width) in frame-0 pixels
+    Z_obj: float = 2.5
+    obj_speed: tuple = (0.04, 0.0)       # m per frame in the object's plane
+    obj_kind: str = "person"             # 'person' | 'textured' | 'uniform'
+    obj_height: int = 180
+    noise: float = 1.5
+    exposure: float = 0.03
+    n_frames: int = 7
+    seed: int = 0
+
+
+def _rot(yaw, pitch):
+    a, b = np.deg2rad(yaw), np.deg2rad(pitch)
+    Ry = np.array([[np.cos(a), 0, np.sin(a)], [0, 1, 0], [-np.sin(a), 0, np.cos(a)]])
+    Rx = np.array([[1, 0, 0], [0, np.cos(b), -np.sin(b)], [0, np.sin(b), np.cos(b)]])
+    return Ry @ Rx
+
+
+def plane_homography(K, R, t, Z):
+    """H_Pi = K (R + t n^T / d) K^-1 for the plane n = (0, 0, 1), d = Z of frame 0."""
+    n = np.array([0.0, 0.0, 1.0])
+    return K @ (R + np.outer(t, n) / Z) @ np.linalg.inv(K)
+
+
+def _sprite(sc: Scene3D, texture_src, rng):
+    if sc.obj_kind == "person" and SPRITE.exists():
+        rgba = cv2.imread(str(SPRITE), cv2.IMREAD_UNCHANGED)
+        s = sc.obj_height / rgba.shape[0]
+        rgba = cv2.resize(rgba, None, fx=s, fy=s, interpolation=cv2.INTER_AREA)
+        img = cv2.cvtColor(rgba[..., :3], cv2.COLOR_BGR2GRAY).astype(np.float32)
+        return img, rgba[..., 3].astype(np.float32) / 255
+    old = Scenario("x", obj_kind="textured" if sc.obj_kind == "person" else sc.obj_kind,
+                   obj_size=(int(sc.obj_height * 0.45), sc.obj_height))
+    img, m = _object_sprite(old, texture_src, rng)
+    return img, cv2.GaussianBlur(m.astype(np.float32) / 255, (0, 0), 1.0)
+
+
+def make_scene3d(base_gray: np.ndarray, texture_src: np.ndarray, sc: Scene3D):
+    """Returns dict(frames, gt_masks, Hs_gt (background plane), Hs_fg, static_parallax masks)."""
+    rng = np.random.default_rng(sc.seed)
+    h, w = base_gray.shape
+    K = np.array([[sc.f, 0, w / 2], [0, sc.f, h / 2], [0, 0, 1.0]])
+    # static poles layer (frame-0 pixels): textured strips from another frame, dark edges
+    pole_img = np.zeros((h, w), np.float32)
+    pole_a = np.zeros((h, w), np.float32)
+    for x, pw in sc.poles:
+        strip = texture_src[:, (x * 7) % (w - pw):(x * 7) % (w - pw) + pw].astype(np.float32)
+        # labels / cable ties: random (non periodic) bands, so that blocks can be matched
+        seg_len = rng.integers(3, 9, size=h)
+        bands = np.repeat(rng.uniform(-30, 30, size=h), seg_len)[:h, None]
+        pole_img[:, x:x + pw] = 0.35 * strip + 40 + bands          # dark, textured in 2D
+        pole_a[:, x:x + pw] = 1.0
+    pole_a = cv2.GaussianBlur(pole_a, (0, 0), 0.8)
+    spr, spr_a = _sprite(sc, texture_src, rng)
+    sh, sw = spr_a.shape
+    x0, y0 = w * 0.30, h - sh - 5.0
+
+    Hb, Hf, Ho = [], [], []
+    frames, gts, statics = [], [], []
+    for t in range(sc.n_frames):
+        R = _rot(sc.yaw_deg * t, sc.pitch_deg * t)
+        c = np.array(sc.cam_t) * t
+        tt = -R @ c
+        Hb.append(plane_homography(K, R, tt, sc.Z_bg))
+        Hf.append(plane_homography(K, R, tt, sc.Z_fg))
+        Ho.append(plane_homography(K, R, tt, sc.Z_obj))
+        # object in its plane at time t (frame-0 pixel coordinates)
+        oimg = np.zeros((h, w), np.float32); oa = np.zeros((h, w), np.float32)
+        px = int(round(x0 + sc.f * sc.obj_speed[0] * t / sc.Z_obj))
+        py = int(round(y0 + sc.f * sc.obj_speed[1] * t / sc.Z_obj))
+        xs, ys, xe, ye = max(px, 0), max(py, 0), min(px + sw, w), min(py + sh, h)
+        if xe > xs and ye > ys:
+            oimg[ys:ye, xs:xe] = spr[ys - py:ye - py, xs - px:xe - px]
+            oa[ys:ye, xs:xe] = spr_a[ys - py:ye - py, xs - px:xe - px]
+        warp = lambda im, H, interp=cv2.INTER_LINEAR: cv2.warpPerspective(
+            im, H, (w, h), flags=interp, borderMode=cv2.BORDER_REPLICATE)
+        view = warp(base_gray.astype(np.float32), Hb[t])
+        o_i, o_a = warp(oimg, Ho[t]), cv2.warpPerspective(oa, Ho[t], (w, h))
+        view = o_a * o_i + (1 - o_a) * view
+        p_i, p_a = warp(pole_img, Hf[t]), cv2.warpPerspective(pole_a, Hf[t], (w, h))
+        view = p_a * p_i + (1 - p_a) * view
+        gain = 1.0 + sc.exposure * rng.standard_normal()
+        view = view * gain + sc.noise * rng.standard_normal(view.shape)
+        frames.append(np.clip(view, 0, 255).astype(np.uint8))
+        gts.append((o_a > 0.5) & (p_a < 0.5))
+        statics.append(p_a > 0.5)
+    Hs = [Hb[t + 1] @ np.linalg.inv(Hb[t]) for t in range(sc.n_frames - 1)]
+    Hs_fg = [Hf[t + 1] @ np.linalg.inv(Hf[t]) for t in range(sc.n_frames - 1)]
+    # true epipole in frame t+1: image of the camera centre of frame t, e ~ K t (course: x~ ~ K[R|t]X)
+    eps = []
+    for t in range(sc.n_frames - 1):
+        R1 = _rot(sc.yaw_deg * (t + 1), sc.pitch_deg * (t + 1))
+        e = K @ (R1 @ (np.array(sc.cam_t) * t) - R1 @ (np.array(sc.cam_t) * (t + 1)))
+        n = np.linalg.norm(e)
+        eps.append(e / n if n > 0 else np.full(3, np.nan))     # no translation: no epipole
+    return dict(frames=frames, gt_masks=gts, Hs_gt=Hs, Hs_fg=Hs_fg, static_parallax=statics, epipoles=eps)

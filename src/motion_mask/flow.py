@@ -28,21 +28,34 @@ def dense_flow(gray_a: np.ndarray, gray_b: np.ndarray) -> np.ndarray:
     )
 
 
+def _grid(h: int, w: int):
+    return np.meshgrid(np.arange(w, dtype=np.float64), np.arange(h, dtype=np.float64))
+
+
+def _map_h(H: np.ndarray, px: np.ndarray, py: np.ndarray):
+    """x~' = H~ x~ for every pixel, then division by the homogeneous coordinate w'."""
+    h, w = px.shape
+    m = H @ np.stack([px.ravel(), py.ravel(), np.ones(h * w)], axis=0)
+    wz = np.where(np.abs(m[2]) < 1e-9, 1e-9, m[2])
+    return (m[0] / wz).reshape(h, w), (m[1] / wz).reshape(h, w)
+
+
+def warp_to_a(img: np.ndarray, H: np.ndarray, shape, interp=cv2.INTER_LINEAR,
+              border=cv2.BORDER_REPLICATE) -> np.ndarray:
+    """Resample an image of frame B on the pixel grid of frame A:  out(x) = img(H x)."""
+    h, w = shape[:2]
+    return cv2.warpPerspective(img, H, (w, h), flags=interp | cv2.WARP_INVERSE_MAP,
+                               borderMode=border, borderValue=0)
+
+
 def compose_flow(H: np.ndarray, residual_flow: np.ndarray) -> np.ndarray:
     """Total pixel flow A -> B when B was registered with H before measuring.
 
     The residual flow r is measured between A and B_w(x) = B(H x), so pixel x of
     A lands at H(x + r(x)) in B.  Returns  H(x + r) - x.
     """
-    h, w = residual_flow.shape[:2]
-    xs, ys = np.meshgrid(np.arange(w, dtype=np.float64), np.arange(h, dtype=np.float64))
-    px = xs + residual_flow[..., 0]
-    py = ys + residual_flow[..., 1]
-    pts = np.stack([px.ravel(), py.ravel(), np.ones(h * w)], axis=0)
-    m = H @ pts
-    wz = np.where(np.abs(m[2]) < 1e-9, 1e-9, m[2])
-    xp = (m[0] / wz).reshape(h, w)
-    yp = (m[1] / wz).reshape(h, w)
+    xs, ys = _grid(*residual_flow.shape[:2])
+    xp, yp = _map_h(H, xs + residual_flow[..., 0], ys + residual_flow[..., 1])
     return np.dstack([xp - xs, yp - ys]).astype(np.float32)
 
 
@@ -53,13 +66,8 @@ def homography_flow(H: np.ndarray, shape: tuple[int, int]):
     inside frame B (otherwise it left the field of view: no decision possible).
     """
     h, w = shape
-    xs, ys = np.meshgrid(np.arange(w, dtype=np.float64), np.arange(h, dtype=np.float64))
-    pts = np.stack([xs.ravel(), ys.ravel(), np.ones(h * w)], axis=0)   # homogeneous 3xN
-    mapped = H @ pts
-    wz = mapped[2]
-    wz = np.where(np.abs(wz) < 1e-9, 1e-9, wz)
-    xp = (mapped[0] / wz).reshape(h, w)
-    yp = (mapped[1] / wz).reshape(h, w)
+    xs, ys = _grid(h, w)
+    xp, yp = _map_h(H, xs, ys)
     flow = np.dstack([xp - xs, yp - ys]).astype(np.float32)
     valid = (xp >= 0) & (xp <= w - 1) & (yp >= 0) & (yp <= h - 1)
     return flow, valid

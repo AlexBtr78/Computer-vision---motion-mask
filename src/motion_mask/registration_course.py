@@ -16,8 +16,7 @@ import numpy as np
 
 from .blocks import block_match
 from .edges import detect_edges
-from .incidence import (DOF, MODELS, fit_model, group_rms, norm_transform, residuals,
-                        robust_fit, select_model)
+from .incidence import MODELS, robust_fit, select_model
 from .lines import Lines, hough_lines, transform_lines
 from .registration import Registration
 
@@ -77,6 +76,32 @@ def _orientation_ok(L: np.ndarray, groups: np.ndarray, gw: np.ndarray, min_ratio
     return ev[0] / max(ev[1], 1e-9) > min_ratio
 
 
+def _line_constraints(pairs, samples, la: Lines, lb: Lines):
+    """Point-on-line constraints of matched lines: sampled points of the A line, B line."""
+    X = np.vstack([samples[i] for i, _ in pairs])
+    L = np.vstack([np.repeat(lb.l[j][None], len(samples[i]), 0) for i, j in pairs])
+    groups = np.concatenate([np.full(len(samples[i]), k) for k, (i, _) in enumerate(pairs)])
+    w0 = np.sqrt(np.minimum([la.support[i] for i, _ in pairs], 200) / 200.0)
+    return X, L, groups, w0
+
+
+def _fit_hierarchy(X, L, groups, n_groups, H0, shape, gates, w0, min_count, tol_models):
+    """Fit every model of the course hierarchy robustly, compare them on a common inlier
+    set (projective inliers, else similarity inliers) and keep the simplest adequate one.
+    Returns (name, H, rms, inliers, {model: (H, rms)})."""
+    fits, gws = {}, {}
+    for m in MODELS:
+        Hm, gwm, gm = robust_fit(m, X, L, groups, n_groups, H0, shape, gates=gates, w0=w0)
+        fits[m], gws[m] = (Hm, gm), gwm
+    inl = gws["projective"] > 0
+    if inl.sum() < min_count:
+        inl = gws["similarity"] > 0
+    comp = {m: (fits[m][0], float(np.sqrt(np.mean(fits[m][1][inl] ** 2))) if inl.any() else np.inf)
+            for m in MODELS}
+    name = select_model(comp, tol_models)
+    return name, comp[name][0], comp[name][1], inl, comp
+
+
 def register_lines(gray_a, gray_b, H_init: np.ndarray | None = None,
                    tol_schedule=((24, 6.0), (14, 4.0), (8, 3.0), (5, 2.5), (3, 2.0)),
                    min_lines: int = 4, tol_models: float = 0.12, edges_a=None, edges_b=None,
@@ -93,38 +118,21 @@ def register_lines(gray_a, gray_b, H_init: np.ndarray | None = None,
         return _fail(info=info)
 
     H = np.eye(3) if H_init is None else H_init.copy()
-    model_iter = "similarity"
     pairs, samples = [], []
     for tol_dist, tol_phi in tol_schedule:
         pairs, samples = match_lines(la, lb, H, tol_dist, tol_phi)
         if len(pairs) < min_lines:
             continue
-        X = np.vstack([samples[i] for i, _ in pairs])
-        L = np.vstack([np.repeat(lb.l[j][None], len(samples[i]), 0) for i, j in pairs])
-        groups = np.concatenate([np.full(len(samples[i]), k) for k, (i, _) in enumerate(pairs)])
-        w0 = np.sqrt(np.minimum([la.support[i] for i, _ in pairs], 200) / 200.0)
-        H, gw, g = robust_fit(model_iter, X, L, groups, len(pairs), H, shape,
-                              gates=(tol_dist, max(tol_dist / 2, 1.5)), w0=w0)
+        X, L, groups, w0 = _line_constraints(pairs, samples, la, lb)
+        H, _, _ = robust_fit("similarity", X, L, groups, len(pairs), H, shape,
+                             gates=(tol_dist, max(tol_dist / 2, 1.5)), w0=w0)
     if len(pairs) < min_lines:
         return _fail(len(pairs), info)
 
     # final constraints and model selection on a common inlier set
-    X = np.vstack([samples[i] for i, _ in pairs])
-    L = np.vstack([np.repeat(lb.l[j][None], len(samples[i]), 0) for i, j in pairs])
-    groups = np.concatenate([np.full(len(samples[i]), k) for k, (i, _) in enumerate(pairs)])
-    w0 = np.sqrt(np.minimum([la.support[i] for i, _ in pairs], 200) / 200.0)
-    fits, gws = {}, {}
-    for m in MODELS:
-        Hm, gwm, gm = robust_fit(m, X, L, groups, len(pairs), H, shape, gates=(3.0, 2.0, 1.5), w0=w0)
-        fits[m], gws[m] = (Hm, gm), gwm
-    inl = gws["projective"] > 0
-    if inl.sum() < min_lines:
-        inl = gws["similarity"] > 0
-    comp = {}
-    for m in MODELS:
-        comp[m] = (fits[m][0], float(np.sqrt(np.mean(fits[m][1][inl] ** 2))) if inl.any() else np.inf)
-    name = select_model(comp, tol_models)
-    Hf, rms = comp[name]
+    X, L, groups, w0 = _line_constraints(pairs, samples, la, lb)
+    name, Hf, rms, inl, comp = _fit_hierarchy(X, L, groups, len(pairs), H, shape, (3.0, 2.0, 1.5), w0,
+                                              min_lines, tol_models)
     ok = bool(inl.sum() >= min_lines and _orientation_ok(L, groups, inl.astype(float)))
     info.update(pairs=pairs, inlier_lines=np.nonzero(inl)[0], model_rms={m: comp[m][1] for m in MODELS})
     if not ok:
@@ -163,19 +171,10 @@ def register_blocks(gray_a, gray_b, block: int = 8, levels: int = 3, search: int
     H0 = np.array([[1, 0, t[0]], [0, 1, t[1]], [0, 0, 1.0]])
     w0 = np.where(best, 1.0, 0.3)
 
-    fits, gws = {}, {}
-    for m in MODELS:
-        Hm, gwm, gm = robust_fit(m, X, L, groups, N, H0, shape, w0=w0,
-                                 gates=(10.0, 5.0, 3.0, 2.0, 1.5, 1.0))
-        fits[m], gws[m] = (Hm, gm), gwm
-    inl = gws["projective"] > 0
-    if inl.sum() < min_blocks:
-        inl = gws["similarity"] > 0
+    name, Hf, rms, inl, comp = _fit_hierarchy(X, L, groups, N, H0, shape, (10.0, 5.0, 3.0, 2.0, 1.5, 1.0), w0,
+                                              min_blocks, tol_models)
     if inl.sum() < min_blocks:
         return _fail(N, info)
-    comp = {m: (fits[m][0], float(np.sqrt(np.mean(fits[m][1][inl] ** 2)))) for m in MODELS}
-    name = select_model(comp, tol_models)
-    Hf, rms = comp[name]
     info.update(inlier_blocks=inl, block_centers=C, block_disp=D, model_rms={m: comp[m][1] for m in MODELS})
     return Registration(Hf, name, N, int(inl.sum()), rms, True,
                         C[inl], (C + D)[inl], info=info)

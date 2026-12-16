@@ -21,10 +21,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from motion_mask import Params, process_pair  # noqa: E402
 from motion_mask.evaluation import Scenario, h_error, make_sequence, mask_scores  # noqa: E402
-from motion_mask.mask_course import MaskParams, mask_from_seeds, seeds_from_difference  # noqa: E402
+from motion_mask.mask_course import MaskParams, seeds_from_difference  # noqa: E402
+from motion_mask.pipeline_course import sequence_masks  # noqa: E402
 from motion_mask.registration import register_frames  # noqa: E402
 from motion_mask.registration_course import register_course, register_lines  # noqa: E402
-from motion_mask.temporal import vote  # noqa: E402
 
 VIDEO = ROOT / "data/raw/indoor_hallway_handheld_30s.mp4"
 
@@ -86,11 +86,8 @@ def run(seeds=(0, 1), out=ROOT / "outputs" / "benchmark.csv", scenarios=SCENARIO
                                  sec=dt, **mask_scores(pr.mask, gts[i])))
             # course mask on each registration, with / without the hull prior and the temporal vote
             mp_h = MaskParams(hull=True)
-            def complete(srs_i, v, vw, params):
-                return mask_from_seeds(v, srs_i.edges.edges, srs_i.valid, params, vw)
             for name in ("lk_ransac", "course"):
                 srs = [seeds_from_difference(fr[i], fr[i + 1], regs[name][i].H, mp) for i in range(n)]
-                Hs = [r.H for r in regs[name]]; oks = [r.ok for r in regs[name]]
                 variants = [("diff+edges", mp, None, 0)]
                 if name == "course":
                     variants += [("diff+edges+temporal(seeds,w=2)", mp, "seeds", 2),
@@ -98,12 +95,7 @@ def run(seeds=(0, 1), out=ROOT / "outputs" / "benchmark.csv", scenarios=SCENARIO
                                  ("diff+edges+hull", mp_h, None, 0),
                                  ("diff+edges+hull+temporal(masks,w=2)", mp_h, "masks", 2)]
                 for label, params, mode, w in variants:
-                    vs = [s_.seeds for s_ in srs]; vw = [s_.weak for s_ in srs]
-                    if mode == "seeds":
-                        vs = vote(vs, Hs, oks, window=w); vw = vote(vw, Hs, oks, window=w)
-                    ms = [complete(srs[i], vs[i], vw[i], params) for i in range(n)]
-                    if mode == "masks":
-                        ms = vote([m_ > 0 for m_ in ms], Hs, oks, window=w)
+                    ms = sequence_masks(srs, regs[name], params, w, mode)
                     for i in mid:
                         rows.append(dict(scenario=sc.name, seed=sd, pair=i, kind="mask",
                                          method=f"{label} | reg={name}", **mask_scores(ms[i], gts[i])))
@@ -135,8 +127,127 @@ def summarize(rows):
         print(f"{s:18s}" + "".join(f"{np.median([x['iou'] for x in msk[(s, m)]]):5.2f}" for m in mm))
 
 
+
+
+# ---------------------------------------------------------------------------
+# v3: scenes with relief (plane-induced homographies), real person cut-out
+# ---------------------------------------------------------------------------
+from motion_mask import segmentation as seg  # noqa: E402
+from motion_mask.evaluation import Scene3D, make_scene3d  # noqa: E402
+from motion_mask.pipeline_course import process_pair_course  # noqa: E402
+from motion_mask.pipeline_v3 import V3Params, process_pair_v3, register_v3, track_memory  # noqa: E402
+from motion_mask.relief import block_residuals, epipole_from_fundamental, estimate_epipole  # noqa: E402
+
+SCENES3D = [
+    Scene3D("latéral, personne traverse ↕", obj_speed=(0.0, 0.03)),
+    Scene3D("latéral, personne ↔ (dégénéré)"),
+    Scene3D("avant (zoom)", cam_t=(0.01, 0.0, 0.06), obj_speed=(0.04, 0.0)),
+    Scene3D("rotation pure", cam_t=(0.0, 0.0, 0.0), yaw_deg=0.6, obj_speed=(0.0, 0.03)),
+    Scene3D("personne lente", obj_speed=(0.008, 0.008)),
+]
+
+V3_VARIANTS = {
+    "v3 complet": V3Params(),
+    "v3 sans relief": V3Params(relief=False),
+    "v3 sans blocs mobiles": V3Params(moving_blocks=False),
+    "v3 sans instances": V3Params(instances=False),
+    "v3 + flot (ext.)": V3Params(flow=True),
+}
+
+
+def epipole_angle_deg(e_est, e_true, shape, n=7):
+    """Mean angle (deg) between estimated and true epipolar line directions over a grid."""
+    h, w = shape
+    xs, ys = np.meshgrid(np.linspace(20, w - 20, n), np.linspace(20, h - 20, n))
+    P = np.stack([xs.ravel(), ys.ravel()], 1)
+
+    def dirs(e):
+        d = (P - e[:2] / e[2]) if abs(e[2]) > 1e-6 else np.repeat(e[None, :2], len(P), 0)
+        return d / np.linalg.norm(d, axis=1, keepdims=True)
+    c = np.abs(np.sum(dirs(e_est) * dirs(e_true), axis=1))
+    return float(np.degrees(np.arccos(np.clip(c, 0, 1))).mean())
+
+
+def run3d(seeds=(0, 1), out=ROOT / "outputs" / "benchmark3d.csv", scenes=SCENES3D):
+    base, tex = load_world()
+    shape = base.shape
+    rows = []
+    for sc0 in scenes:
+        for sd in seeds:
+            sc = Scene3D(**{**sc0.__dict__, "seed": sd})
+            seq = make_scene3d(base, tex, sc)
+            fr, gts, Hgt, poles = seq["frames"], seq["gt_masks"], seq["Hs_gt"], seq["static_parallax"]
+            n = len(fr) - 1
+            v3res = {k: [] for k in V3_VARIANTS}
+            for i in range(n):
+                A, B = fr[i], fr[i + 1]
+                common = dict(scenario=sc.name, seed=sd, pair=i)
+                reg, field = register_v3(A, B)
+                rows.append(dict(common, kind="registration", method="course (+repli)", h_mean_px=h_error(reg.H, Hgt[i], shape)[0], ok=int(reg.ok)))
+                r_lk = register_frames(A, B, "lk")
+                rows.append(dict(common, kind="registration", method="lk_ransac", h_mean_px=h_error(r_lk.H, Hgt[i], shape)[0], ok=int(r_lk.ok)))
+                insts = seg.instances(A) if seg.available() else []
+                objects = np.zeros(shape, bool)
+                for ins in insts:
+                    objects |= ins.mask
+                objects = cv2.dilate(objects.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+                if np.linalg.norm(np.array(sc.cam_t)) > 0:
+                    _, P, R = block_residuals(field, reg.H, exclude=objects if objects.any() else None)
+                    for name, ep in (("blocs hors objets (cours)", estimate_epipole(P, R, shape)),
+                                     ("matrice F (ext.)", epipole_from_fundamental(A, B, reg.H, objects))):
+                        rows.append(dict(common, kind="epipole", method=name, found=int(ep is not None),
+                                         angle_deg=epipole_angle_deg(ep.e, seq["epipoles"][i], shape) if ep is not None else np.nan))
+                pole = poles[i]
+
+                def add(method, m):
+                    m = m > 0
+                    rows.append(dict(common, kind="mask", method=method, pole_fp=float((m & pole).sum() / max(1, pole.sum())),
+                                     **mask_scores(m, gts[i])))
+                add("v1 (LK+RANSAC+Farneback)", process_pair(A, B, Params()).mask)
+                add("v2 cours (diff+contours)", process_pair_course(A, B, reg=reg).mask)
+                for k, prm in V3_VARIANTS.items():
+                    r = process_pair_v3(A, B, prm, reg=reg, field=field, insts=insts if prm.instances else [])
+                    v3res[k].append(r)
+                    add(k, r.mask)
+            for i, m in enumerate(track_memory(v3res["v3 complet"], memory=3)):
+                pole = poles[i]
+                rows.append(dict(scenario=sc.name, seed=sd, pair=i, kind="mask", method="v3 complet + mémoire",
+                                 pole_fp=float(((m > 0) & pole).sum() / max(1, pole.sum())), **mask_scores(m, gts[i])))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    keys = sorted({k for r in rows for k in r})
+    with open(out, "w", newline="") as f:
+        w = csv.DictWriter(f, keys); w.writeheader(); w.writerows(rows)
+    return rows
+
+
+def summarize3d(rows):
+    scs = list(dict.fromkeys(r["scenario"] for r in rows))
+
+    def med(kind, s, m, key):
+        v = [x[key] for x in rows if x["kind"] == kind and x["scenario"] == s and x["method"] == m
+             and not (isinstance(x.get(key), float) and np.isnan(x[key]))]
+        return np.median(v) if v else np.nan
+    print("\n== Recalage (erreur sur la H du plan de fond, px) ==")
+    for m in ("lk_ransac", "course (+repli)"):
+        print(f"  {m:18s}" + "".join(f"{med('registration', s, m, 'h_mean_px'):8.2f}" for s in scs))
+    print("\n== Épipôle (erreur angulaire moyenne des droites épipolaires, deg) ==")
+    for m in ("blocs hors objets (cours)", "matrice F (ext.)"):
+        print(f"  {m:26s}" + "".join(f"{med('epipole', s, m, 'angle_deg'):8.1f}" for s in scs))
+    mm = list(dict.fromkeys(r["method"] for r in rows if r["kind"] == "mask"))
+    for key, title in (("iou", "IoU médian"), ("precision", "précision"), ("recall", "rappel"),
+                       ("pole_fp", "part des poteaux statiques marqués à tort")):
+        print(f"\n== Masque : {title} ==   colonnes : " + " | ".join(scs))
+        for m in mm:
+            print(f"  {m:28s}" + "".join(f"{med('mask', s, m, key):7.2f}" for s in scs))
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--seeds", type=int, default=2)
+    ap.add_argument("--which", choices=["planar", "relief", "all"], default="all",
+                    help="planar: v1 vs course chain (notebook 02) | relief: v3 on scenes with relief (notebook 03)")
     a = ap.parse_args()
-    summarize(run(seeds=tuple(range(a.seeds))))
+    if a.which in ("planar", "all"):
+        summarize(run(seeds=tuple(range(a.seeds))))
+    if a.which in ("relief", "all"):
+        summarize3d(run3d(seeds=tuple(range(a.seeds))))

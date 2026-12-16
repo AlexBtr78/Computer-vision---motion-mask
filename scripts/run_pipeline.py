@@ -1,19 +1,25 @@
 #!/usr/bin/env python3
-"""Run the motion-mask pipeline on a video.
+"""Run a motion-mask pipeline on a video.
 
-Example:
-    python scripts/run_pipeline.py data/raw/indoor_hallway_handheld_30s.mp4 --start 0 --end 150
+Methods (--method):
+    baseline   v1: Lucas-Kanade + RANSAC + Farneback flow (external + course)
+    course     v2: blocks/lines -> H, difference + edges, no RANSAC, no flow (course + ideas)
+               options: --smooth W (temporal vote), --hull (convex-hull prior)
+    v3         fusion: v2 + relief (epipole, search along epipolar lines) + moving blocks
+               + permissive edge cells + object instances (segmentation network, optional)
+               options: --flow (add Farneback evidence), --no-instances, --no-relief,
+                        --memory K (moving objects stay moving for K pairs)
 
-Outputs (in outputs/<video name>/):
-    mask.mp4    binary mask, same size as the source video.
-                Frame k of the mask is the mask of source frame k, computed
-                from the pair (k, k+step).
-    viz.mp4     2x2 debug mosaic:
-                  top-left     frame + measured flow arrows
-                  top-right    flow predicted by the homography (camera only)
-                  bottom-left  residual flow = measured - camera (HSV)
-                  bottom-right frame + mask overlay
-    stats.csv   per-pair registration quality (matches, inliers, RMS error...)
+Examples:
+    python scripts/run_pipeline.py --start 0 --end 150
+    python scripts/run_pipeline.py --method course --start 70 --end 100 --step 3 --smooth 2
+    python scripts/run_pipeline.py --method v3 --start 60 --end 330 --step 3 --memory 3
+
+Outputs (in outputs/<video name>[_<method>]/):
+    mask.mp4    binary mask, same size as the source video; frame k of the mask is the
+                mask of source frame k, computed from the pair (k, k+step)
+    viz.mp4     2x2 debug mosaic (panels depend on the method, see the labels)
+    stats.csv   per pair: registration quality, mask ratio, method-specific value
     masks/      optional PNG masks (--save-pngs)
 """
 from __future__ import annotations
@@ -23,6 +29,7 @@ import csv
 import shutil
 import subprocess
 import sys
+from collections import deque
 from pathlib import Path
 
 import cv2
@@ -31,18 +38,21 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from motion_mask import Params, draw_arrows, flow_to_bgr, process_pair  # noqa: E402
 from motion_mask.flow import homography_flow  # noqa: E402
-from motion_mask.mask_course import MaskParams, mask_from_seeds, seeds_from_difference  # noqa: E402
-from motion_mask.pipeline_course import register_pair  # noqa: E402
-from motion_mask.temporal import vote  # noqa: E402
+from motion_mask.mask_course import MaskParams, seeds_from_difference  # noqa: E402
+from motion_mask.pipeline_course import register_pair, sequence_masks  # noqa: E402
+from motion_mask.pipeline_v3 import V3Params, process_pair_v3, track_memory  # noqa: E402
 
 
+# ---------------------------------------------------------------------------
+# small helpers
+# ---------------------------------------------------------------------------
 def reencode_h264(path: Path) -> None:
     """Re-encode OpenCV's mp4v output to H.264 so it plays everywhere (needs ffmpeg)."""
     if shutil.which("ffmpeg") is None:
         return
     tmp = path.with_suffix(".h264.mp4")
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-i", str(path),
-           "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "20", str(tmp)]
+           "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", "-crf", "20", str(tmp)]
     if subprocess.run(cmd).returncode == 0:
         tmp.replace(path)
 
@@ -64,55 +74,129 @@ def overlay_mask(frame: np.ndarray, mask: np.ndarray) -> np.ndarray:
     return out
 
 
-def run_course(a, cap, dims, out_dir, out_fps, vw_mask, vw_viz, stats, f_stats) -> None:
-    """Course-only chain (blocks + lines + difference + edges), optional temporal vote."""
-    W, H, ww, hh, scale = dims
-    mp = MaskParams(hull=a.hull)
-    n_total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
-    end = n_total - 1 if a.end < 0 else min(a.end, n_total - 1)
-    cap.set(cv2.CAP_PROP_POS_FRAMES, a.start)
-    smalls, grays, idxs = [], [], []
-    for idx in range(a.start, end + 1):
+def read_frames(cap, start, end, step, size):
+    """Yield (index, small BGR frame, grey frame) for start, start+step, ... <= end."""
+    cap.set(cv2.CAP_PROP_POS_FRAMES, start)
+    for idx in range(start, end + 1):
         ok, frame = cap.read()
         if not ok:
-            break
-        if (idx - a.start) % a.step:
+            return
+        if (idx - start) % step:
             continue
-        sm = cv2.resize(frame, (ww, hh), interpolation=cv2.INTER_AREA) if scale < 1 else frame
-        smalls.append(sm); grays.append(cv2.cvtColor(sm, cv2.COLOR_BGR2GRAY)); idxs.append(idx)
-    n = len(grays) - 1
-    print(f"course method: {n} pairs", flush=True)
-    regs, srs = [], []
-    for i in range(n):
-        reg = register_pair(grays[i], grays[i + 1]); regs.append(reg)
-        srs.append(seeds_from_difference(grays[i], grays[i + 1], reg.H, mp))
-        if (i + 1) % 25 == 0:
-            print(f"  {i + 1} pairs registered", flush=True)
-    vs = [s_.seeds for s_ in srs]; vws = [s_.weak for s_ in srs]
-    if a.smooth > 0:
-        Hs = [r.H for r in regs]; oks = [r.ok for r in regs]
-        vs = vote(vs, Hs, oks, window=a.smooth); vws = vote(vws, Hs, oks, window=a.smooth)
-    for i in range(n):
-        s_, reg = srs[i], regs[i]
-        mask = mask_from_seeds(vs[i], s_.edges.edges, s_.valid, mp, vws[i])
-        mask_full = cv2.resize(mask, (W, H), interpolation=cv2.INTER_NEAREST) if scale < 1 else mask
-        vw_mask.write(cv2.cvtColor(mask_full, cv2.COLOR_GRAY2BGR))
-        if a.save_pngs:
-            cv2.imwrite(str(out_dir / "masks" / f"{idxs[i]:05d}.png"), mask_full)
-        flow_h, _ = homography_flow(reg.H, grays[i].shape)
-        edges_img = smalls[i].copy(); edges_img[s_.edges.edges] = (0, 255, 0)
+        small = cv2.resize(frame, size, interpolation=cv2.INTER_AREA) if size != frame.shape[1::-1] else frame
+        yield idx, small, cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+
+
+def pairs(frames):
+    prev = None
+    for f in frames:
+        if prev is not None:
+            yield prev, f
+        prev = f
+
+
+class Writer:
+    """mask.mp4 + viz.mp4 + stats.csv (+ PNG masks)."""
+
+    def __init__(self, out_dir: Path, fps: float, full: tuple, small: tuple, pngs: bool, extra_col: str):
+        out_dir.mkdir(parents=True, exist_ok=True)
+        self.out_dir, self.full, self.pngs = out_dir, full, pngs
+        if pngs:
+            (out_dir / "masks").mkdir(exist_ok=True)
+        fourcc = cv2.VideoWriter_fourcc(*"mp4v")
+        self.vm = cv2.VideoWriter(str(out_dir / "mask.mp4"), fourcc, fps, full)
+        self.vv = cv2.VideoWriter(str(out_dir / "viz.mp4"), fourcc, fps, (2 * small[0], 2 * small[1]))
+        self.f = open(out_dir / "stats.csv", "w", newline="")
+        self.csv = csv.writer(self.f)
+        self.csv.writerow(["frame", "model", "n_matches", "n_inliers", "rms_error_px", "h_ok",
+                           "mask_ratio", extra_col])
+        self.n = 0
+
+    def write(self, idx, mask, panels, reg, extra):
+        full = cv2.resize(mask, self.full, interpolation=cv2.INTER_NEAREST) if mask.shape[::-1] != self.full else mask
+        self.vm.write(cv2.cvtColor(full, cv2.COLOR_GRAY2BGR))
+        if self.pngs:
+            cv2.imwrite(str(self.out_dir / "masks" / f"{idx:05d}.png"), full)
+        tl, tr, bl, br = panels
+        self.vv.write(np.vstack([np.hstack([tl, tr]), np.hstack([bl, br])]))
+        self.csv.writerow([idx, reg.model, reg.n_matches, reg.n_inliers, f"{reg.rms_error:.3f}", int(reg.ok),
+                           f"{(mask > 0).mean():.4f}", extra])
+        self.n += 1
+        if self.n % 25 == 0:
+            print(f"  {self.n} pairs done (frame {idx})", flush=True)
+
+    def close(self):
+        self.vm.release(); self.vv.release(); self.f.close()
+        reencode_h264(self.out_dir / "mask.mp4"); reencode_h264(self.out_dir / "viz.mp4")
+        print(f"done: {self.n} pairs -> {self.out_dir}")
+
+
+# ---------------------------------------------------------------------------
+# methods
+# ---------------------------------------------------------------------------
+def run_baseline(a, frames, wr):
+    params = Params(matcher=a.matcher, ransac_thresh=a.ransac_thresh,
+                    resid_thresh=a.resid_thresh, refine=not a.no_refine)
+    for (idx, small, gray), (_, _, gray_b) in pairs(frames):
+        r = process_pair(gray, gray_b, params)
+        panels = (label(draw_arrows(small, r.flow, scale=1.5), f"frame {idx}: pixel flow (camera + motion)"),
+                  label(flow_to_bgr(r.flow_h), "camera-induced flow (registration)"),
+                  label(flow_to_bgr(r.flow_res, max_mag=10.0), "independent motion (residual flow)"),
+                  label(overlay_mask(small, r.mask),
+                        f"mask  {r.reg.model} {r.reg.n_inliers}/{r.reg.n_matches} rms {r.reg.rms_error:.2f}px"))
+        wr.write(idx, r.mask, panels, r.reg, f"{np.median(r.residual):.3f}")
+
+
+def run_course(a, frames, wr):
+    """v2 (needs the whole range in memory when --smooth is used)."""
+    mp = MaskParams(hull=a.hull)
+    data = []
+    for (idx, small, gray), (_, _, gray_b) in pairs(frames):
+        reg = register_pair(gray, gray_b)
+        data.append((idx, small, gray, reg, seeds_from_difference(gray, gray_b, reg.H, mp)))
+    srs, regs = [d[4] for d in data], [d[3] for d in data]
+    masks = sequence_masks(srs, regs, mp, a.smooth, "seeds")
+    for (idx, small, gray, reg, s_), mask in zip(data, masks):
+        flow_h, _ = homography_flow(reg.H, gray.shape)
+        edges_img = small.copy(); edges_img[s_.edges.edges] = (0, 255, 0)
         diff = cv2.cvtColor(np.clip(s_.D * 8, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
-        tl = label(draw_arrows(smalls[i], flow_h, scale=1.5), f"frame {idxs[i]}: pixel flow from H (camera)")
-        tr = label(edges_img, "edges of A (Sobel + NMS + hysteresis)")
-        bl = label(diff, "|A - B warped by H| x8")
-        br = label(overlay_mask(smalls[i], mask),
-                   f"mask  {reg.model} rms {reg.rms_error:.2f}px  smooth={a.smooth}")
-        vw_viz.write(np.vstack([np.hstack([tl, tr]), np.hstack([bl, br])]))
-        stats.writerow([idxs[i], reg.model, reg.n_matches, reg.n_inliers, f"{reg.rms_error:.3f}", int(reg.ok),
-                        f"{(mask > 0).mean():.4f}", f"{float(np.median(s_.D)):.3f}"])
-    vw_mask.release(); vw_viz.release(); f_stats.close()
-    reencode_h264(out_dir / "mask.mp4"); reencode_h264(out_dir / "viz.mp4")
-    print(f"done: {n} pairs -> {out_dir}")
+        panels = (label(draw_arrows(small, flow_h, scale=1.5), f"frame {idx}: pixel flow from H (camera)"),
+                  label(edges_img, "edges of A (Sobel + NMS + hysteresis)"),
+                  label(diff, "|A - B warped by H| x8"),
+                  label(overlay_mask(small, mask), f"mask  {reg.model} rms {reg.rms_error:.2f}px  smooth={a.smooth}"))
+        wr.write(idx, mask, panels, reg, f"{float(np.median(s_.D)):.3f}")
+
+
+def v3_panels(idx, small, r, mask):
+    flow_h, _ = homography_flow(r.reg.H, small.shape[:2])
+    tl = draw_arrows(small, flow_h, scale=1.5)
+    if r.epipole is not None and r.epipole.finite:
+        ex, ey = r.epipole.xy()
+        if -2000 < ex < 2000 and -2000 < ey < 2000:
+            cv2.drawMarker(tl, (int(ex), int(ey)), (255, 0, 255), cv2.MARKER_CROSS, 18, 2)
+    ep_txt = "none" if r.epipole is None else ("finite" if r.epipole.finite else "at infinity")
+    ev = small.copy()
+    ev[r.flow_mask] = (0, 255, 255); ev[r.block_mask] = (255, 128, 0); ev[r.seeds.seeds] = (0, 0, 255)
+    ce = small.copy()
+    ce[r.cells] = (0.5 * ce[r.cells] + 0.5 * np.array([0, 160, 255])).astype(np.uint8)
+    for k, ins in enumerate(r.instances):
+        cnts, _ = cv2.findContours(ins.mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        cv2.drawContours(ce, cnts, -1, (0, 0, 255) if k in r.moving_instances else (200, 200, 200), 2)
+    return (label(tl, f"frame {idx}: camera flow from H, epipole {ep_txt}"),
+            label(ev, "evidence: diff (red) blocks (blue) flow (yellow)"),
+            label(ce, "edge cells (orange), objects (red = moving)"),
+            label(overlay_mask(small, mask), f"mask v3  {r.reg.model} rms {r.reg.rms_error:.2f}px"))
+
+
+def run_v3(a, frames, wr):
+    p = V3Params(relief=not a.no_relief, flow=a.flow, instances=not a.no_instances)
+    window = deque(maxlen=a.memory + 1)
+    for (idx, small, gray), (_, _, gray_b) in pairs(frames):
+        r = process_pair_v3(gray, gray_b, p, img_a=small)
+        window.append(r)
+        mask = track_memory(list(window), memory=a.memory)[-1] if a.memory else r.mask
+        wr.write(idx, mask, v3_panels(idx, small, r, mask), r.reg,
+                 "" if r.epipole is None else " ".join(f"{v:.4f}" for v in r.epipole.e))
 
 
 def main() -> None:
@@ -123,95 +207,42 @@ def main() -> None:
     ap.add_argument("--end", type=int, default=-1, help="last frame index (inclusive), -1 = end")
     ap.add_argument("--step", type=int, default=1, help="frame gap between the two frames of a pair")
     ap.add_argument("--width", type=int, default=640, help="working width (px); the mask is upsampled back")
-    ap.add_argument("--method", choices=["baseline", "course"], default="baseline",
-                    help="baseline: LK+RANSAC+Farneback (v1) | course: blocks/lines + difference + edges, no RANSAC, no flow")
-    ap.add_argument("--smooth", type=int, default=0, metavar="W",
-                    help="course only: temporal vote over +-W neighbouring pairs (use with --step 2..3)")
-    ap.add_argument("--hull", action="store_true", help="course only: convex-hull prior on clusters of seeds")
-    ap.add_argument("--matcher", choices=["lk", "sift", "orb"], default="lk",
-                    help="correspondences: corners+Lucas-Kanade (default), SIFT or ORB matches")
-    ap.add_argument("--ransac-thresh", type=float, default=3.0)
-    ap.add_argument("--resid-thresh", type=float, default=2.5, help="residual flow threshold (px)")
-    ap.add_argument("--no-refine", action="store_true", help="skip the second homography fit")
+    ap.add_argument("--method", choices=["baseline", "course", "v3"], default="baseline")
     ap.add_argument("--save-pngs", action="store_true", help="also write lossless PNG masks")
+    g = ap.add_argument_group("baseline (v1)")
+    g.add_argument("--matcher", choices=["lk", "sift", "orb"], default="lk",
+                   help="correspondences: corners+Lucas-Kanade (default), SIFT or ORB matches")
+    g.add_argument("--ransac-thresh", type=float, default=3.0)
+    g.add_argument("--resid-thresh", type=float, default=2.5, help="residual flow threshold (px)")
+    g.add_argument("--no-refine", action="store_true", help="skip the second homography fit")
+    g = ap.add_argument_group("course (v2)")
+    g.add_argument("--smooth", type=int, default=0, metavar="W",
+                   help="temporal vote over +-W neighbouring pairs (use with --step 2..3)")
+    g.add_argument("--hull", action="store_true", help="convex-hull prior on clusters of seeds")
+    g = ap.add_argument_group("v3")
+    g.add_argument("--flow", action="store_true", help="add Farneback residual flow as evidence (external)")
+    g.add_argument("--no-instances", action="store_true", help="do not use the segmentation network")
+    g.add_argument("--no-relief", action="store_true", help="single homography, no parallax search")
+    g.add_argument("--memory", type=int, default=0, metavar="K",
+                   help="a moving object stays moving for K pairs (temporal persistence)")
     a = ap.parse_args()
 
     cap = cv2.VideoCapture(a.video)
     if not cap.isOpened():
         sys.exit(f"cannot open {a.video}")
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
-    W = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-    H = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    W, H = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
     n_total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     end = n_total - 1 if a.end < 0 else min(a.end, n_total - 1)
-
     scale = min(1.0, a.width / W)
-    ww, hh = int(round(W * scale)), int(round(H * scale))
-    params = Params(matcher=a.matcher, ransac_thresh=a.ransac_thresh,
-                    resid_thresh=a.resid_thresh, refine=not a.no_refine)
+    small = (int(round(W * scale)), int(round(H * scale)))
 
     out_dir = Path(a.out) / (Path(a.video).stem + ("" if a.method == "baseline" else "_" + a.method))
-    out_dir.mkdir(parents=True, exist_ok=True)
-    if a.save_pngs:
-        (out_dir / "masks").mkdir(exist_ok=True)
-
-    fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-    out_fps = fps / a.step
-    vw_mask = cv2.VideoWriter(str(out_dir / "mask.mp4"), fourcc, out_fps, (W, H))
-    vw_viz = cv2.VideoWriter(str(out_dir / "viz.mp4"), fourcc, out_fps, (2 * ww, 2 * hh))
-
-    f_stats = open(out_dir / "stats.csv", "w", newline="")
-    stats = csv.writer(f_stats)
-    stats.writerow(["frame", "model", "n_matches", "n_inliers", "rms_error_px", "h_ok",
-                    "mask_ratio", "resid_median_px"])
-
-    if a.method == "course":
-        run_course(a, cap, (W, H, ww, hh, scale), out_dir, out_fps, vw_mask, vw_viz, stats, f_stats)
-        return
-
-    cap.set(cv2.CAP_PROP_POS_FRAMES, a.start)
-    prev_small = prev_gray = None
-    prev_idx = None
-    n_pairs = 0
-    for idx in range(a.start, end + 1):
-        ok, frame = cap.read()
-        if not ok:
-            break
-        if (idx - a.start) % a.step:
-            continue
-        small = cv2.resize(frame, (ww, hh), interpolation=cv2.INTER_AREA) if scale < 1 else frame
-        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-
-        if prev_gray is not None:
-            r = process_pair(prev_gray, gray, params)
-
-            mask_full = cv2.resize(r.mask, (W, H), interpolation=cv2.INTER_NEAREST) if scale < 1 else r.mask
-            vw_mask.write(cv2.cvtColor(mask_full, cv2.COLOR_GRAY2BGR))
-            if a.save_pngs:
-                cv2.imwrite(str(out_dir / "masks" / f"{prev_idx:05d}.png"), mask_full)
-
-            tl = label(draw_arrows(prev_small, r.flow, scale=1.5), f"frame {prev_idx}: pixel flow (camera + motion)")
-            tr = label(flow_to_bgr(r.flow_h), "camera-induced flow (registration)")
-            bl = label(flow_to_bgr(r.flow_res, max_mag=10.0), "independent motion (residual flow)")
-            br = label(overlay_mask(prev_small, r.mask),
-                       f"mask  {r.reg.model} {r.reg.n_inliers}/{r.reg.n_matches} rms {r.reg.rms_error:.2f}px")
-            vw_viz.write(np.vstack([np.hstack([tl, tr]), np.hstack([bl, br])]))
-
-            stats.writerow([prev_idx, r.reg.model, r.reg.n_matches, r.reg.n_inliers,
-                            f"{r.reg.rms_error:.3f}", int(r.reg.ok),
-                            f"{(r.mask > 0).mean():.4f}", f"{np.median(r.residual):.3f}"])
-            n_pairs += 1
-            if n_pairs % 25 == 0:
-                print(f"  {n_pairs} pairs done (frame {prev_idx})", flush=True)
-
-        prev_small, prev_gray, prev_idx = small, gray, idx
-
-    vw_mask.release()
-    vw_viz.release()
-    f_stats.close()
-    reencode_h264(out_dir / "mask.mp4")
-    reencode_h264(out_dir / "viz.mp4")
-    print(f"done: {n_pairs} pairs -> {out_dir}")
+    extra = {"baseline": "resid_median_px", "course": "diff_median", "v3": "epipole"}[a.method]
+    wr = Writer(out_dir, fps / a.step, (W, H), small, a.save_pngs, extra)
+    frames = read_frames(cap, a.start, end, a.step, small)
+    {"baseline": run_baseline, "course": run_course, "v3": run_v3}[a.method](a, frames, wr)
+    wr.close()
 
 
 if __name__ == "__main__":

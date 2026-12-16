@@ -130,7 +130,6 @@ def block_match(gray_a: np.ndarray, gray_b: np.ndarray, block: int = 8, levels: 
     disp, cost = _subpixel(pa[0], pb[0], disp, block)
 
     gh, gw = disp.shape[:2]
-    ys, xs = np.mgrid[0:h0 + ph, 0:w0 + pw].astype(np.float32)
     c0 = _block_zsad(pa[0], pb[0], block)
 
     gx, gy, _ = gradient(A, sigma=1.0)

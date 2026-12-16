@@ -37,6 +37,22 @@ Legend: **Course** = on the slides; **Idea** = proposed by the project (idea 1 l
 
 Findings from `scripts/benchmark.py` (synthetic ground truth, planar world, see notebook 02): lines give the best `H` (0.4-0.8 px vs ~1.6 px for LK+RANSAC); blocks degrade when a textured object moves; the convex-hull prior reaches IoU 0.82 on planar synthetic data but fails on the real video (parallax joins the clusters); temporal voting on seeds lowers IoU when the object moves several pixels per pair.
 
+## v3 (`--method v3`): relief, moving blocks, objects
+
+| Used in the code | Status |
+|------------------|--------|
+| Plane-induced homography `H_Pi = K (R + t n^T / d) K^-1`; static off-plane points leave a parallax residual; all residual lines meet at the epipole `e ~ K t` (`relief.py`) | Derived from the course (`x~ ~ K[R|t]X`, point-plane incidence, `H_Pi` in Scene Geometry II) - the formula itself is not on the slides |
+| Epipole as the common intersection of residual lines: line through two points `l = x1 x x2`, intersection `x = l1 x l2`, consensus over all pairs (like vanishing points) | Course |
+| Search of the difference along each pixel's epipolar line; moving blocks (residual off the epipolar line); permissive edge cells | Ideas, on course tools |
+| Memory of moving objects across pairs, aligned by composed homographies (`pipeline_v3.track_memory`) | Idea 3 (composition of `H`: Course) |
+| Synthetic scenes with relief: layers moved by their own `H_Pi` (`evaluation.make_scene3d`) | Course formula, own test bench |
+| Tukey re-weighting of the epipole | Hand-written, not in course |
+| Object instances: Ultralytics YOLO11-seg (`segmentation.py`) | External (optional) |
+| Epipole from the fundamental matrix, `F^T e' = 0` (comparison only) | External (OpenCV `findFundamentalMat`, RANSAC) |
+| Farneback flow as extra evidence (`--flow`) | External |
+
+Findings (notebook 03, `scripts/benchmark.py --which relief`): course epipole 1-2.6 deg vs 4.8-10 deg for the fundamental matrix; static poles wrongly marked 2-8 % (v2: 67-95 %); IoU 0.60-0.84 (v1: 0.00-0.61). Without instances the IoU falls to 0.00-0.29: the strictly course version detects motion and relief but does not fill objects.
+
 ## External (not in the course)
 
 | Used in the code | Tool |

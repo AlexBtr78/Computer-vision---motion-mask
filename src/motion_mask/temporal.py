@@ -16,13 +16,12 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
+from .flow import warp_to_a
+
 
 def _warp_map(m: np.ndarray, M: np.ndarray) -> np.ndarray:
     """out(x) = m(M x): bring a map defined on frame t+k onto the grid of frame t."""
-    h, w = m.shape
-    return cv2.warpPerspective(m.astype(np.float32), M, (w, h),
-                               flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
-                               borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+    return warp_to_a(m.astype(np.float32), M, m.shape, border=cv2.BORDER_CONSTANT)
 
 
 def vote(maps, Hs, oks, window: int = 2, thresh: float = 0.5, return_soft: bool = False):

@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 import cv2
 import numpy as np
 
-from .flow import compose_flow, dense_flow, homography_flow
+from .flow import compose_flow, dense_flow, homography_flow, warp_to_a
 from .registration import Registration, register_frames
 
 
@@ -85,9 +85,7 @@ def _mask_for_H(gray_a, gray_b, H, p: Params):
     h, w = gray_a.shape[:2]
     flow_h, valid = homography_flow(H, (h, w))
     # B_w(x) = B(H x): frame B resampled on the pixel grid of frame A
-    warped_b = cv2.warpPerspective(gray_b, H, (w, h),
-                                   flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
-                                   borderMode=cv2.BORDER_REPLICATE)
+    warped_b = warp_to_a(gray_b, H, (h, w))
     flow_res = dense_flow(gray_a, warped_b)
     resid = np.linalg.norm(flow_res, axis=2).astype(np.float32)
 
