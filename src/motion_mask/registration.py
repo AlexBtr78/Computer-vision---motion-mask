@@ -33,6 +33,7 @@ class Registration:
     ok: bool             # False -> H is a fallback (identity), do not trust it
     src: np.ndarray | None = None   # inlier points in A (N,2), for visualisation
     dst: np.ndarray | None = None   # inlier points in B (N,2)
+    info: dict | None = None        # method-specific diagnostics (lines, blocks, ...)
 
 
 # ----------------------------------------------------------------------------

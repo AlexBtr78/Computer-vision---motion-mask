@@ -30,6 +30,10 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from motion_mask import Params, draw_arrows, flow_to_bgr, process_pair  # noqa: E402
+from motion_mask.flow import homography_flow  # noqa: E402
+from motion_mask.mask_course import MaskParams, mask_from_seeds, seeds_from_difference  # noqa: E402
+from motion_mask.pipeline_course import register_pair  # noqa: E402
+from motion_mask.temporal import vote  # noqa: E402
 
 
 def reencode_h264(path: Path) -> None:
@@ -60,6 +64,57 @@ def overlay_mask(frame: np.ndarray, mask: np.ndarray) -> np.ndarray:
     return out
 
 
+def run_course(a, cap, dims, out_dir, out_fps, vw_mask, vw_viz, stats, f_stats) -> None:
+    """Course-only chain (blocks + lines + difference + edges), optional temporal vote."""
+    W, H, ww, hh, scale = dims
+    mp = MaskParams(hull=a.hull)
+    n_total = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    end = n_total - 1 if a.end < 0 else min(a.end, n_total - 1)
+    cap.set(cv2.CAP_PROP_POS_FRAMES, a.start)
+    smalls, grays, idxs = [], [], []
+    for idx in range(a.start, end + 1):
+        ok, frame = cap.read()
+        if not ok:
+            break
+        if (idx - a.start) % a.step:
+            continue
+        sm = cv2.resize(frame, (ww, hh), interpolation=cv2.INTER_AREA) if scale < 1 else frame
+        smalls.append(sm); grays.append(cv2.cvtColor(sm, cv2.COLOR_BGR2GRAY)); idxs.append(idx)
+    n = len(grays) - 1
+    print(f"course method: {n} pairs", flush=True)
+    regs, srs = [], []
+    for i in range(n):
+        reg = register_pair(grays[i], grays[i + 1]); regs.append(reg)
+        srs.append(seeds_from_difference(grays[i], grays[i + 1], reg.H, mp))
+        if (i + 1) % 25 == 0:
+            print(f"  {i + 1} pairs registered", flush=True)
+    vs = [s_.seeds for s_ in srs]; vws = [s_.weak for s_ in srs]
+    if a.smooth > 0:
+        Hs = [r.H for r in regs]; oks = [r.ok for r in regs]
+        vs = vote(vs, Hs, oks, window=a.smooth); vws = vote(vws, Hs, oks, window=a.smooth)
+    for i in range(n):
+        s_, reg = srs[i], regs[i]
+        mask = mask_from_seeds(vs[i], s_.edges.edges, s_.valid, mp, vws[i])
+        mask_full = cv2.resize(mask, (W, H), interpolation=cv2.INTER_NEAREST) if scale < 1 else mask
+        vw_mask.write(cv2.cvtColor(mask_full, cv2.COLOR_GRAY2BGR))
+        if a.save_pngs:
+            cv2.imwrite(str(out_dir / "masks" / f"{idxs[i]:05d}.png"), mask_full)
+        flow_h, _ = homography_flow(reg.H, grays[i].shape)
+        edges_img = smalls[i].copy(); edges_img[s_.edges.edges] = (0, 255, 0)
+        diff = cv2.cvtColor(np.clip(s_.D * 8, 0, 255).astype(np.uint8), cv2.COLOR_GRAY2BGR)
+        tl = label(draw_arrows(smalls[i], flow_h, scale=1.5), f"frame {idxs[i]}: pixel flow from H (camera)")
+        tr = label(edges_img, "edges of A (Sobel + NMS + hysteresis)")
+        bl = label(diff, "|A - B warped by H| x8")
+        br = label(overlay_mask(smalls[i], mask),
+                   f"mask  {reg.model} rms {reg.rms_error:.2f}px  smooth={a.smooth}")
+        vw_viz.write(np.vstack([np.hstack([tl, tr]), np.hstack([bl, br])]))
+        stats.writerow([idxs[i], reg.model, reg.n_matches, reg.n_inliers, f"{reg.rms_error:.3f}", int(reg.ok),
+                        f"{(mask > 0).mean():.4f}", f"{float(np.median(s_.D)):.3f}"])
+    vw_mask.release(); vw_viz.release(); f_stats.close()
+    reencode_h264(out_dir / "mask.mp4"); reencode_h264(out_dir / "viz.mp4")
+    print(f"done: {n} pairs -> {out_dir}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     ap.add_argument("video", nargs="?", default="data/raw/indoor_hallway_handheld_30s.mp4")
@@ -68,6 +123,11 @@ def main() -> None:
     ap.add_argument("--end", type=int, default=-1, help="last frame index (inclusive), -1 = end")
     ap.add_argument("--step", type=int, default=1, help="frame gap between the two frames of a pair")
     ap.add_argument("--width", type=int, default=640, help="working width (px); the mask is upsampled back")
+    ap.add_argument("--method", choices=["baseline", "course"], default="baseline",
+                    help="baseline: LK+RANSAC+Farneback (v1) | course: blocks/lines + difference + edges, no RANSAC, no flow")
+    ap.add_argument("--smooth", type=int, default=0, metavar="W",
+                    help="course only: temporal vote over +-W neighbouring pairs (use with --step 2..3)")
+    ap.add_argument("--hull", action="store_true", help="course only: convex-hull prior on clusters of seeds")
     ap.add_argument("--matcher", choices=["lk", "sift", "orb"], default="lk",
                     help="correspondences: corners+Lucas-Kanade (default), SIFT or ORB matches")
     ap.add_argument("--ransac-thresh", type=float, default=3.0)
@@ -90,7 +150,7 @@ def main() -> None:
     params = Params(matcher=a.matcher, ransac_thresh=a.ransac_thresh,
                     resid_thresh=a.resid_thresh, refine=not a.no_refine)
 
-    out_dir = Path(a.out) / Path(a.video).stem
+    out_dir = Path(a.out) / (Path(a.video).stem + ("" if a.method == "baseline" else "_" + a.method))
     out_dir.mkdir(parents=True, exist_ok=True)
     if a.save_pngs:
         (out_dir / "masks").mkdir(exist_ok=True)
@@ -104,6 +164,10 @@ def main() -> None:
     stats = csv.writer(f_stats)
     stats.writerow(["frame", "model", "n_matches", "n_inliers", "rms_error_px", "h_ok",
                     "mask_ratio", "resid_median_px"])
+
+    if a.method == "course":
+        run_course(a, cap, (W, H, ww, hh, scale), out_dir, out_fps, vw_mask, vw_viz, stats, f_stats)
+        return
 
     cap.set(cv2.CAP_PROP_POS_FRAMES, a.start)
     prev_small = prev_gray = None

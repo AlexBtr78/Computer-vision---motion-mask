@@ -16,6 +16,27 @@ Everything else is external. Keep this table up to date when the code evolves.
 
 Note: `H = K R K^-1` for a pure rotation is a direct consequence of `x~ ~ K[R|t]X` with `t = 0`; it is not written as such on the slides.
 
+## Course-only chain (`--method course`) and project ideas
+
+Legend: **Course** = on the slides; **Idea** = proposed by the project (idea 1 lines, 2 blocks, 3 whole objects + temporal smoothing); **Hand-written, not in course** = coded here without OpenCV but not in the slides either (to be flagged in Report 2).
+
+| Used in the code | Status |
+|------------------|--------|
+| Lines `l = (a,b,c)`, point on line `l^T x = 0`, intersection `l1 x l2`, vanishing points as intersections of parallel lines (`lines.py`) | Course |
+| Hough transform `rho = x cos(theta) + y sin(theta)` (`lines.py`) | Course (oriented voting using the gradient direction: Idea) |
+| Line transformation `l' = H^-T l` for matching lines between frames (`registration_course.py`) | Course |
+| Incidence constraint `l_B^T (H x_A) = 0`, linear in `H`, least squares (`incidence.py`) | Course-based (the constraint follows from the slides; the solver is ours) |
+| Model hierarchy translation < euclidean < similarity < affine < projective, `select_model` | Course |
+| Composition of successive transforms by matrix product / inverse for the temporal chain (`temporal.py`) | Course |
+| Superposing lines of A and B to derive `H` | Idea 1 |
+| Block matching on 8x8 blocks, least-difference blocks start the fit (`blocks.py`) | Idea 2 (zero-mean SAD, pyramid search and parabola sub-pixel: not in course) |
+| Sobel gradient, non-maximum suppression, hysteresis (`edges.py`) | Hand-written, not in course |
+| Robust fit without RANSAC: distance gate + Tukey biweight IRLS, MAD scale (`incidence.py`) | Hand-written, not in course |
+| Mask = difference `|A - B_warped|` + edge cells + convex hull option (`mask_course.py`) | Idea 3 (not in course) |
+| Temporal vote of seed maps / masks compensated by the camera motion (`temporal.py`) | Idea 3 (composition of `H`: Course) |
+
+Findings from `scripts/benchmark.py` (synthetic ground truth, planar world, see notebook 02): lines give the best `H` (0.4-0.8 px vs ~1.6 px for LK+RANSAC); blocks degrade when a textured object moves; the convex-hull prior reaches IoU 0.82 on planar synthetic data but fails on the real video (parallax joins the clusters); temporal voting on seeds lowers IoU when the object moves several pixels per pair.
+
 ## External (not in the course)
 
 | Used in the code | Tool |
