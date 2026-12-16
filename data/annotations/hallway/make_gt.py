@@ -1,9 +1,13 @@
-import json, sys, cv2, numpy as np
+"""Rebuild gt_<frame>.png from labels.json (run from the repository root; weights are downloaded by
+Ultralytics on first use).  check_*.jpg are visual checks written next to this file."""
+import json, cv2, numpy as np
+from pathlib import Path
 from ultralytics import YOLO, SAM
-W = '/home/claude/work/'
-yolo = YOLO(W + 'yolo11m-seg.pt'); sam = SAM(W + 'sam2.1_b.pt')
-lab = json.load(open(W + 'gt/labels.json'))
-cap = cv2.VideoCapture('/home/claude/computer-vision---motion-mask/data/raw/indoor_hallway_handheld_30s.mp4')
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+yolo = YOLO('yolo11m-seg.pt'); sam = SAM('sam2.1_b.pt')
+lab = json.load(open(HERE / 'labels.json'))
+cap = cv2.VideoCapture(str(ROOT / 'data/raw/indoor_hallway_handheld_30s.mp4'))
 tiles = []
 for t, cls in lab.items():
     t = int(t); cap.set(1, t); ok, f = cap.read(); f = cv2.resize(f, (640, 360), interpolation=cv2.INTER_AREA)
@@ -18,9 +22,9 @@ for t, cls in lab.items():
     mv = (gt == 1).astype(np.uint8)
     band = (cv2.dilate(mv, np.ones((5, 5), np.uint8)) - cv2.erode(mv, np.ones((5, 5), np.uint8))) > 0
     gt[band & (gt != 2)] = 3
-    cv2.imwrite(W + f'gt/gt_{t:03d}.png', gt)
+    cv2.imwrite(str(HERE / f'gt_{t:03d}.png'), gt)
     v = f.copy(); v[gt == 1] = (0.5 * v[gt == 1] + [0, 0, 128]).astype(np.uint8); v[gt == 2] = (0.5 * v[gt == 2] + [128, 128, 0]).astype(np.uint8)
     cv2.putText(v, str(t), (5, 22), 0, 0.7, (255, 255, 255), 2); tiles.append(v)
     print(t, flush=True)
 for i in range(0, len(tiles), 6):
-    cv2.imwrite(W + f'gt/check_{i//6}.jpg', cv2.resize(np.vstack([np.hstack(tiles[j:j+3]) for j in range(i, min(i+6, len(tiles)), 3)]), None, fx=0.75, fy=0.75))
+    cv2.imwrite(str(HERE / f'check_{i//6}.jpg'), cv2.resize(np.vstack([np.hstack(tiles[j:j+3]) for j in range(i, min(i+6, len(tiles)), 3)]), None, fx=0.75, fy=0.75))
