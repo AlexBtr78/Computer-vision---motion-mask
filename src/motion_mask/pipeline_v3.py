@@ -42,6 +42,10 @@ from .relief import Epipole, block_residuals, epipolar_distance, epipolar_direct
 class V3Params:
     relief: bool = True
     epi_min_lines: int = 40           # epipole only if at least this many blocks agree (few = chance)
+    epi_exclude_objects: bool = True  # False (v4): if the background alone gives no epipole, retry on all blocks
+    epi_always_all: bool = False      # (tried, rejected) always use all blocks, no background first
+    epi_min_outside: int = 10         # (all blocks) need this many inliers outside objects with real parallax
+    epi_parallax_px: float = 2.0      #   (residual >= this; below, it is registration noise: no translation)
     moving_blocks: bool = True
     flow: bool = False
     cells: bool = True
@@ -57,6 +61,10 @@ class V3Params:
     inst_min_frac: float = 0.06       # instance taken if this fraction of it carries evidence ...
     inst_min_px: int = 150            # ... and at least this many pixels
     inst_classes: tuple | None = None # None = every COCO class
+    inst_block_vote: bool = False     # with an epipole, decide each object by its own blocks (v4)
+    inst_block_min: int = 6           #   if it has at least this many reliable blocks ...
+    inst_block_frac: float = 0.2      #   moving if this share of them is off its epipolar line
+    inst_erode_px: int = 0            # count evidence only this far inside the instance (0 = whole instance)
     # cells: permissive edges sealed by 5 px; only the 'many seeds inside' rule - the 'enclosed by
     # seeds' and 'weak growth' rules of v2 accept whole door leaves bordered by parallax seeds
     mask: MaskParams = field(default_factory=lambda: MaskParams(seal_px=5, grow_iters=0, cell_enclosed_frac=1.01))
@@ -131,7 +139,9 @@ def register_v3(gray_a, gray_b, field=None):
 
 
 def process_pair_v3(gray_a, gray_b, p: V3Params | None = None, img_a=None, reg=None, field=None,
-                    insts=None) -> V3Result:
+                    insts=None, static: np.ndarray | None = None, accept_instances: bool = True) -> V3Result:
+    """static: optional bool map of pixels known to be static (removed from the evidence, used by v4);
+    accept_instances: False -> no instance is taken from this pair's evidence (v4: failed registration)."""
     p = p or V3Params()
     shape = gray_a.shape
     if reg is None:
@@ -149,10 +159,24 @@ def process_pair_v3(gray_a, gray_b, p: V3Params | None = None, img_a=None, reg=N
 
     ep = None
     if p.relief:
-        Cx, P, R = block_residuals(field, reg.H, exclude=objects_d if objects.any() else None)
+        Cx, P, R = block_residuals(field, reg.H, exclude=objects_d if (objects.any() and not p.epi_always_all) else None)
         ep = estimate_epipole(P, R, shape, min_lines=p.epi_min_lines)
+        if ep is None and not p.epi_exclude_objects and objects.any() and not p.epi_always_all:
+            # fallback (v4): the background alone is too plain to give an epipole -> use all blocks;
+            # static objects agree with the background, movers are outvoted.  Accepted only if real
+            # background parallax supports it (else it is one object's own motion).
+            Cx, P, R = block_residuals(field, reg.H)
+            ep = estimate_epipole(P, R, shape, min_lines=p.epi_min_lines)
+            if ep is not None:
+                ci = np.clip(Cx.round().astype(int), 0, [shape[1] - 1, shape[0] - 1])
+                bg = ep.inliers & ~objects_d[ci[:, 1], ci[:, 0]] & (np.linalg.norm(R, axis=1) >= p.epi_parallax_px)
+                if bg.sum() < p.epi_min_outside:
+                    ep = None
     sr = seeds_from_difference(gray_a, gray_b, reg.H, p.mask,
                                parallax=None if ep is None else (ep.e, ep.s_max))
+    if static is not None:
+        sr.seeds &= ~static
+        sr.weak &= ~static
     evidence = sr.seeds.copy()
     bmask = np.zeros(shape, bool)
     if p.moving_blocks:
@@ -166,6 +190,8 @@ def process_pair_v3(gray_a, gray_b, p: V3Params | None = None, img_a=None, reg=N
                 sel[k] = False
         bmask = _footprints(field, sel, shape)
         evidence |= bmask & sr.valid
+    if not p.moving_blocks:
+        sel = np.zeros(len(field.reliable), bool)
     fmask = np.zeros(shape, bool)
     if p.flow:
         fmask, _ = flow_evidence(gray_a, gray_b, reg.H, ep, p)
@@ -178,10 +204,24 @@ def process_pair_v3(gray_a, gray_b, p: V3Params | None = None, img_a=None, reg=N
     else:
         cells = evidence.copy()
 
+    if static is not None:
+        evidence &= ~static
     moving = []
     out = cells.copy()
-    for k, ins in enumerate(insts):
-        n_ev = int((ins.mask & evidence).sum())
+    for k, ins in enumerate(insts if accept_instances else []):
+        core = ins.mask
+        if p.inst_erode_px > 0:
+            k_ = 2 * p.inst_erode_px + 1
+            core = cv2.erode(ins.mask.astype(np.uint8), np.ones((k_, k_), np.uint8)) > 0
+        n_ev = int((core & evidence).sum())
+        if p.inst_block_vote and ep is not None:
+            c = np.clip(field.centers.round().astype(int), 0, [shape[1] - 1, shape[0] - 1])
+            inside = field.reliable & ins.mask[c[:, 1], c[:, 0]]
+            if inside.sum() >= p.inst_block_min:
+                if (sel & inside).sum() >= p.inst_block_frac * inside.sum():
+                    moving.append(k)
+                    out |= ins.mask
+                continue
         if n_ev >= p.inst_min_px and n_ev >= p.inst_min_frac * ins.mask.sum():
             moving.append(k)
             out |= ins.mask

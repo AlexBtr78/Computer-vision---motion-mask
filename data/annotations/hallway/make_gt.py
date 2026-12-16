@@ -1,0 +1,26 @@
+import json, sys, cv2, numpy as np
+from ultralytics import YOLO, SAM
+W = '/home/claude/work/'
+yolo = YOLO(W + 'yolo11m-seg.pt'); sam = SAM(W + 'sam2.1_b.pt')
+lab = json.load(open(W + 'gt/labels.json'))
+cap = cv2.VideoCapture('/home/claude/computer-vision---motion-mask/data/raw/indoor_hallway_handheld_30s.mp4')
+tiles = []
+for t, cls in lab.items():
+    t = int(t); cap.set(1, t); ok, f = cap.read(); f = cv2.resize(f, (640, 360), interpolation=cv2.INTER_AREA)
+    boxes = yolo(f, verbose=False, classes=[0])[0].boxes.xyxy.tolist()
+    assert len(boxes) == len(cls), (t, len(boxes))
+    gt = np.zeros((360, 640), np.uint8)   # 0 static/background, 1 moving, 2 ambiguous person, 3 boundary band
+    for b, c in zip(boxes, cls):
+        m = sam(f, bboxes=[b], verbose=False)[0].masks.data[0].cpu().numpy() > 0.5
+        m = cv2.resize(m.astype(np.uint8), (640, 360), interpolation=cv2.INTER_NEAREST) > 0
+        if c == 'M': gt[m & (gt != 2)] = 1
+        elif c == 'A': gt[cv2.dilate(m.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0] = 2
+    mv = (gt == 1).astype(np.uint8)
+    band = (cv2.dilate(mv, np.ones((5, 5), np.uint8)) - cv2.erode(mv, np.ones((5, 5), np.uint8))) > 0
+    gt[band & (gt != 2)] = 3
+    cv2.imwrite(W + f'gt/gt_{t:03d}.png', gt)
+    v = f.copy(); v[gt == 1] = (0.5 * v[gt == 1] + [0, 0, 128]).astype(np.uint8); v[gt == 2] = (0.5 * v[gt == 2] + [128, 128, 0]).astype(np.uint8)
+    cv2.putText(v, str(t), (5, 22), 0, 0.7, (255, 255, 255), 2); tiles.append(v)
+    print(t, flush=True)
+for i in range(0, len(tiles), 6):
+    cv2.imwrite(W + f'gt/check_{i//6}.jpg', cv2.resize(np.vstack([np.hstack(tiles[j:j+3]) for j in range(i, min(i+6, len(tiles)), 3)]), None, fx=0.75, fy=0.75))

@@ -53,6 +53,21 @@ Findings from `scripts/benchmark.py` (synthetic ground truth, planar world, see 
 
 Findings (notebook 03, `scripts/benchmark.py --which relief`): course epipole 1-2.6 deg vs 4.8-10 deg for the fundamental matrix; static poles wrongly marked 2-8 % (v2: 67-95 %); IoU 0.60-0.84 (v1: 0.00-0.61). Without instances the IoU falls to 0.00-0.29: the strictly course version detects motion and relief but does not fill objects.
 
+## V4 (`--method v4`, notebook 04)
+
+| Used in the code | Status |
+|------------------|--------|
+| Rigid straight structures: a long Hough line of A found again in B parallel, same polarity, shifted along its normal (`relief.static_line_band`, `l' ~ H^-T l`) | Course tools, project idea |
+| Epipole first on background blocks, fallback on all blocks (static objects agree, movers outvoted), accepted only with real background parallax | Course geometry (`l1 x l2`), own decision rule |
+| No instance taken from a pair whose registration failed; instances restricted to COCO classes that can move | Own rules on an external network |
+| Real-video ground truth: persons labelled moving / static / ambiguous by eye, masks from SAM 2.1 (`data/annotations/hallway`) | External tool (SAM), manual labels |
+
+Findings (notebook 04): real video IoU 0.84, false positives 3.1 % of static pixels (v3: 0.75 / 6.2 %); without the network (v4-cours) 0.09 / 1.2 %.
+
+## Free approach (`src/motion_free`, notebook 05) - no course constraint
+
+Everything here is external: RAFT optical flow (ptlflow, weights from GitHub), fundamental matrix and homography by MAGSAC++ (OpenCV), Sampson distance, Depth Anything V2 Small (Hugging Face transformers), YOLO11m-seg + ByteTrack (Ultralytics). Real video: IoU 0.88, false positives 1.9 %.
+
 ## External (not in the course)
 
 | Used in the code | Tool |

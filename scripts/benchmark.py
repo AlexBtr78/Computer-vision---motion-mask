@@ -136,6 +136,7 @@ from motion_mask import segmentation as seg  # noqa: E402
 from motion_mask.evaluation import Scene3D, make_scene3d  # noqa: E402
 from motion_mask.pipeline_course import process_pair_course  # noqa: E402
 from motion_mask.pipeline_v3 import V3Params, process_pair_v3, register_v3, track_memory  # noqa: E402
+from motion_mask.pipeline_v4 import preset as v4_preset, process_pair_v4  # noqa: E402
 from motion_mask.relief import block_residuals, epipole_from_fundamental, estimate_epipole  # noqa: E402
 
 SCENES3D = [
@@ -168,7 +169,8 @@ def epipole_angle_deg(e_est, e_true, shape, n=7):
     return float(np.degrees(np.arccos(np.clip(c, 0, 1))).mean())
 
 
-def run3d(seeds=(0, 1), out=ROOT / "outputs" / "benchmark3d.csv", scenes=SCENES3D):
+def run3d(seeds=(0, 1), out=ROOT / "outputs" / "benchmark3d.csv", scenes=SCENES3D, include_v4=False):
+    """include_v4: also score v4 and v4-cours (notebook 04); off by default so that notebook 03 is unchanged."""
     base, tex = load_world()
     shape = base.shape
     rows = []
@@ -209,6 +211,12 @@ def run3d(seeds=(0, 1), out=ROOT / "outputs" / "benchmark3d.csv", scenes=SCENES3
                     r = process_pair_v3(A, B, prm, reg=reg, field=field, insts=insts if prm.instances else [])
                     v3res[k].append(r)
                     add(k, r.mask)
+            for name in (("v4", "v4-cours") if include_v4 else ()):
+                res4 = [process_pair_v4(fr[i], fr[i + 1], v4_preset(name)) for i in range(n)]
+                for i, m in enumerate(track_memory(res4, memory=3)):
+                    pole = poles[i]
+                    rows.append(dict(scenario=sc.name, seed=sd, pair=i, kind="mask", method=name + " (+ mémoire)",
+                                     pole_fp=float(((m > 0) & pole).sum() / max(1, pole.sum())), **mask_scores(m, gts[i])))
             for i, m in enumerate(track_memory(v3res["v3 complet"], memory=3)):
                 pole = poles[i]
                 rows.append(dict(scenario=sc.name, seed=sd, pair=i, kind="mask", method="v3 complet + mémoire",
@@ -251,3 +259,45 @@ if __name__ == "__main__":
         summarize(run(seeds=tuple(range(a.seeds))))
     if a.which in ("relief", "all"):
         summarize3d(run3d(seeds=tuple(range(a.seeds))))
+
+
+# ---------------------------------------------------------------------------
+# Free approach (notebook 05) on the scenes with relief
+# ---------------------------------------------------------------------------
+def run3d_free(seeds=(0,), out=ROOT / "outputs" / "benchmark3d_free.csv", scenes=SCENES3D, variants=None):
+    """Same scenes and metrics as run3d, for the free approach (and v4 as reference)."""
+    from motion_free.pipeline import FreeParams, FreeSegmenter
+    variants = variants or {"libre (sans profondeur)": FreeParams(use_depth=False),
+                            "libre (avec profondeur)": FreeParams()}
+    base, tex = load_world()
+    rows = []
+    segs = {}
+    for name, prm in variants.items():
+        if not segs:
+            segs[name] = FreeSegmenter(prm)
+        else:
+            s0 = next(iter(segs.values()))
+            s_ = FreeSegmenter.__new__(FreeSegmenter); s_.p, s_.tracker, s_.state = prm, s0.tracker, {}
+            segs[name] = s_
+    for sc0 in scenes:
+        for sd in seeds:
+            sc = Scene3D(**{**sc0.__dict__, "seed": sd})
+            seq = make_scene3d(base, tex, sc)
+            fr, gts, poles = seq["frames"], seq["gt_masks"], seq["static_parallax"]
+            n = len(fr) - 1
+            for name, s_ in segs.items():
+                s_.reset()
+                for i in range(n):
+                    m = s_.step(fr[i], fr[i + 1]).mask > 0
+                    rows.append(dict(scenario=sc.name, seed=sd, pair=i, kind="mask", method=name,
+                                     pole_fp=float((m & poles[i]).sum() / max(1, poles[i].sum())), **mask_scores(m, gts[i])))
+            res4 = [process_pair_v4(fr[i], fr[i + 1], v4_preset("v4")) for i in range(n)]
+            for i, m in enumerate(track_memory(res4, memory=3)):
+                m = m > 0
+                rows.append(dict(scenario=sc.name, seed=sd, pair=i, kind="mask", method="v4 (+ mémoire)",
+                                 pole_fp=float((m & poles[i]).sum() / max(1, poles[i].sum())), **mask_scores(m, gts[i])))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    keys = sorted({k for r in rows for k in r})
+    with open(out, "w", newline="") as f:
+        w = csv.DictWriter(f, keys); w.writeheader(); w.writerows(rows)
+    return rows

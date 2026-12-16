@@ -203,3 +203,82 @@ def parallax_difference(gray_a, gray_b, H, e: np.ndarray, s_max: float, step: fl
         best[upd] = d[upd]
         best_s[upd] = s
     return best, best_s
+
+
+# ---------------------------------------------------------------------------
+# v4: rigid straight structures (door frames, poles) - course lines
+# ---------------------------------------------------------------------------
+def static_line_band(gray_a, gray_b, H, min_len: float = 90.0, max_shift: float = 20.0,
+                     tol_phi_deg: float = 3.0, min_cover: float = 0.6, band_px: int = 3,
+                     tau: float = 10.0, exclude: np.ndarray | None = None):
+    """Pixels of long straight structures that moved rigidly as a whole: static relief.
+
+    Course tools only: Hough lines l = (a, b, c) of A and B, prediction l' ~ H^-T l.
+    A long line of A whose B counterpart is parallel, of the same polarity and offset by d
+    pixels along its normal (|d| <= max_shift) is a straight structure off the dominant
+    plane: its parallax is a normal shift (the shift along the line is not observable -
+    aperture).  Its pixels are declared static where |A(x) - B(Hx + d n)| < tau, i.e. where
+    the rigid shift explains the image.  Returns (bool map, list of (line index, d)).
+
+    A moving straight edge would pass the same test, so lines must be long (min_len: a door
+    frame or a pole, rarely a limb) and, when given, outside the detected objects.
+    """
+    from .edges import detect_edges
+    from .lines import hough_lines, transform_lines
+    h, w = gray_a.shape
+    la = hough_lines(detect_edges(gray_a), (h, w))
+    lb = hough_lines(detect_edges(gray_b), (h, w))
+    out = np.zeros((h, w), bool)
+    found = []
+    if len(la) == 0 or len(lb) == 0:
+        return out, found
+    pred = transform_lines(H, la.l)
+    cos_tol = np.cos(np.radians(tol_phi_deg))
+    a = gray_a.astype(np.float32)
+    b = gray_b.astype(np.float32)
+    Hm = H
+    for i in range(len(la)):
+        P = la.pts[i]
+        dvec = np.array([-la.l[i, 1], la.l[i, 0]])
+        proj = P @ dvec
+        length = proj.max() - proj.min()
+        if length < min_len:
+            continue
+        if exclude is not None:
+            pi = np.clip(P.round().astype(int), 0, [w - 1, h - 1])
+            if exclude[pi[:, 1], pi[:, 0]].mean() > 0.3:
+                continue
+        Q = map_h(Hm, P)
+        best = None
+        for j in range(len(lb)):
+            if pred[i, :2] @ lb.l[j, :2] < cos_tol:
+                continue
+            dist = Q @ lb.l[j, :2] + lb.l[j, 2]           # signed distances of predicted points
+            d = float(np.median(dist))
+            if abs(d) > max_shift or np.abs(dist - d).max() > 3.0:
+                continue
+            # the B line must cover most of the predicted segment
+            pb = lb.pts[j] @ dvec
+            lo, hi = (Q @ dvec).min(), (Q @ dvec).max()
+            cover = (min(hi, pb.max()) - max(lo, pb.min())) / max(hi - lo, 1)
+            if cover < min_cover:
+                continue
+            if best is None or abs(d) < abs(best[1]):
+                best = (j, d)
+        if best is None:
+            continue
+        j, d = best
+        n_b = lb.l[j, :2]
+        # band of the A segment
+        band = np.zeros((h, w), np.uint8)
+        p0 = P[np.argmin(proj)]; p1 = P[np.argmax(proj)]
+        cv2.line(band, tuple(int(v) for v in p0), tuple(int(v) for v in p1), 1, 2 * band_px + 1)
+        ys, xs = np.nonzero(band)
+        X = np.stack([xs, ys], 1).astype(np.float64)
+        Y = map_h(Hm, X) - d * n_b                          # rigid shift back onto the B line
+        bv = cv2.remap(b, Y[:, 0].astype(np.float32).reshape(-1, 1), Y[:, 1].astype(np.float32).reshape(-1, 1),
+                       cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).ravel()
+        ok = np.abs(a[ys, xs] - bv) < tau
+        out[ys[ok], xs[ok]] = True
+        found.append((i, d))
+    return out, found

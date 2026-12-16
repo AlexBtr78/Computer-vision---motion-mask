@@ -246,3 +246,29 @@ def make_scene3d(base_gray: np.ndarray, texture_src: np.ndarray, sc: Scene3D):
         n = np.linalg.norm(e)
         eps.append(e / n if n > 0 else np.full(3, np.nan))     # no translation: no epipole
     return dict(frames=frames, gt_masks=gts, Hs_gt=Hs, Hs_fg=Hs_fg, static_parallax=statics, epipoles=eps)
+
+
+# ---------------------------------------------------------------------------
+# Real video: semi-manual ground truth (data/annotations/hallway)
+# ---------------------------------------------------------------------------
+GT_DIR = Path(__file__).resolve().parents[2] / "data" / "annotations" / "hallway"
+
+
+def load_real_gt():
+    """{frame index: uint8 label map} (0 static, 1 moving, 2-3 ignored)."""
+    return {int(p.stem.split("_")[1]): cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
+            for p in sorted(GT_DIR.glob("gt_*.png"))}
+
+
+def real_scores(pred: np.ndarray, gt: np.ndarray) -> dict:
+    """IoU / precision / recall on the scored pixels; fp_static = wrongly marked share of the
+    static pixels (in %), which also covers frames without any moving person."""
+    care = gt <= 1
+    p = (pred > 0) & care
+    g = gt == 1
+    tp = int((p & g).sum()); fp = int((p & ~g).sum()); fn = int((~p & g & care).sum())
+    out = dict(iou=tp / max(1, tp + fp + fn) if g.any() else np.nan,
+               precision=tp / max(1, tp + fp) if (tp + fp) else np.nan,
+               recall=tp / max(1, tp + fn) if g.any() else np.nan,
+               fp_static=100.0 * fp / max(1, int((care & ~g).sum())))
+    return out

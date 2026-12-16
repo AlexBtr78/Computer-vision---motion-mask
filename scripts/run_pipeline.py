@@ -9,6 +9,10 @@ Methods (--method):
                + permissive edge cells + object instances (segmentation network, optional)
                options: --flow (add Farneback evidence), --no-instances, --no-relief,
                         --memory K (moving objects stay moving for K pairs)
+    v4         final course-first version (notebook 04): v3 + rigid lines, fallback epipole,
+               registration guard, movable classes; --course for the network-free preset
+    free       the free approach (notebook 05): RAFT + MAGSAC++ + Depth Anything V2 +
+               YOLO11m-seg tracking (slow on CPU: ~20 s per pair)
 
 Examples:
     python scripts/run_pipeline.py --start 0 --end 150
@@ -41,6 +45,7 @@ from motion_mask.flow import homography_flow  # noqa: E402
 from motion_mask.mask_course import MaskParams, seeds_from_difference  # noqa: E402
 from motion_mask.pipeline_course import register_pair, sequence_masks  # noqa: E402
 from motion_mask.pipeline_v3 import V3Params, process_pair_v3, track_memory  # noqa: E402
+from motion_mask.pipeline_v4 import preset as v4_preset, process_pair_v4  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -190,13 +195,49 @@ def v3_panels(idx, small, r, mask):
 
 def run_v3(a, frames, wr):
     p = V3Params(relief=not a.no_relief, flow=a.flow, instances=not a.no_instances)
+    p4 = v4_preset("v4-cours" if a.course else "v4")
     window = deque(maxlen=a.memory + 1)
     for (idx, small, gray), (_, _, gray_b) in pairs(frames):
-        r = process_pair_v3(gray, gray_b, p, img_a=small)
+        r = process_pair_v4(gray, gray_b, p4, img_a=small) if a.method == "v4" else process_pair_v3(gray, gray_b, p, img_a=small)
         window.append(r)
         mask = track_memory(list(window), memory=a.memory)[-1] if a.memory else r.mask
         wr.write(idx, mask, v3_panels(idx, small, r, mask), r.reg,
                  "" if r.epipole is None else " ".join(f"{v:.4f}" for v in r.epipole.e))
+
+
+def run_free(a, frames, wr):
+    """Free approach: frames are read on demand (the pair gap is adaptive)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from motion_free.pipeline import FreeSegmenter
+    seg_ = FreeSegmenter()
+    seg_.cache_dir = Path(a.out) / "cache"
+    cache = {}
+    for idx, small, gray in frames:
+        cache[idx] = small
+    get = cache.__getitem__
+    last = max(cache)
+    for idx in sorted(cache)[::a.step]:
+        if idx + 2 * a.step > last:               # the adaptive gap may need t + 2*step
+            break
+        small = cache[idx]
+        r = seg_.process(get, idx, a.step)
+        mv = [d.track_id for d in r.dets if r.track_state.get(d.track_id, (0, 0, False))[2]]
+        tl = draw_arrows(small, r.flow, scale=1.0)
+        z = cv2.applyColorMap(np.clip(r.z * 20, 0, 255).astype(np.uint8), cv2.COLORMAP_INFERNO)
+        ob = small.copy()
+        for d in r.dets:
+            cnts, _ = cv2.findContours(d.mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            cv2.drawContours(ob, cnts, -1, (0, 0, 255) if d.track_id in mv else (200, 200, 200), 2)
+        panels = (label(tl, f"frame {idx}: RAFT flow, gap {r.extra.get('step')}"),
+                  label(z, f"epipolar violation ({r.ego.model})"),
+                  label(ob, "tracked objects (red = moving)"),
+                  label(overlay_mask(small, r.mask), "mask (free approach)"))
+        wr.write(idx, r.mask, panels, _FreeReg(r.ego), r.ego.model)
+
+
+class _FreeReg:
+    def __init__(self, eg):
+        self.model, self.n_matches, self.n_inliers, self.rms_error, self.ok = eg.model, eg.n_samples, eg.n_inliers, eg.sigma, True
 
 
 def main() -> None:
@@ -207,7 +248,7 @@ def main() -> None:
     ap.add_argument("--end", type=int, default=-1, help="last frame index (inclusive), -1 = end")
     ap.add_argument("--step", type=int, default=1, help="frame gap between the two frames of a pair")
     ap.add_argument("--width", type=int, default=640, help="working width (px); the mask is upsampled back")
-    ap.add_argument("--method", choices=["baseline", "course", "v3"], default="baseline")
+    ap.add_argument("--method", choices=["baseline", "course", "v3", "v4", "free"], default="baseline")
     ap.add_argument("--save-pngs", action="store_true", help="also write lossless PNG masks")
     g = ap.add_argument_group("baseline (v1)")
     g.add_argument("--matcher", choices=["lk", "sift", "orb"], default="lk",
@@ -223,6 +264,7 @@ def main() -> None:
     g.add_argument("--flow", action="store_true", help="add Farneback residual flow as evidence (external)")
     g.add_argument("--no-instances", action="store_true", help="do not use the segmentation network")
     g.add_argument("--no-relief", action="store_true", help="single homography, no parallax search")
+    g.add_argument("--course", action="store_true", help="v4: network-free preset (v4-cours)")
     g.add_argument("--memory", type=int, default=0, metavar="K",
                    help="a moving object stays moving for K pairs (temporal persistence)")
     a = ap.parse_args()
@@ -238,10 +280,10 @@ def main() -> None:
     small = (int(round(W * scale)), int(round(H * scale)))
 
     out_dir = Path(a.out) / (Path(a.video).stem + ("" if a.method == "baseline" else "_" + a.method))
-    extra = {"baseline": "resid_median_px", "course": "diff_median", "v3": "epipole"}[a.method]
+    extra = {"baseline": "resid_median_px", "course": "diff_median", "v3": "epipole", "v4": "epipole", "free": "ego_model"}[a.method]
     wr = Writer(out_dir, fps / a.step, (W, H), small, a.save_pngs, extra)
-    frames = read_frames(cap, a.start, end, a.step, small)
-    {"baseline": run_baseline, "course": run_course, "v3": run_v3}[a.method](a, frames, wr)
+    frames = read_frames(cap, a.start, end, 1 if a.method == "free" else a.step, small)
+    {"baseline": run_baseline, "course": run_course, "v3": run_v3, "v4": run_v3, "free": run_free}[a.method](a, frames, wr)
     wr.close()
 
 
