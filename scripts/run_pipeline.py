@@ -12,7 +12,8 @@ Methods (--method):
     multi      evidence over several frames, bodies filled, no network (use --step 3)
     v8         multi + depth: a static point may also shift along its epipolar line, so near objects
                are not taken for moving ones; no network (use --step 3)
-    v9         v8 with a mask that follows the outline of bodies more closely (use --step 3)
+    v9         points followed through the video say what moves (slow bodies too), a pixel comparison
+               says where it ends; no network (use --step 3)
     v4         final course-first version (notebook 04): v3 + rigid lines, fallback epipole,
                registration guard, movable classes; --course for the network-free preset
     8point     v4 without network, camera motion by a hand-written normalized 8-point algorithm,
@@ -245,7 +246,7 @@ def run_multi(a, frames, wr):
 
 
 def run_v8(a, frames, wr):
-    """V8 or V9 on every --step-th frame.  frames: all the frames, as closer ones are used on fast pans."""
+    """V8 on every --step-th frame.  frames: all the frames, as closer ones are used on fast pans."""
     kept, n, it = {}, a.n_frames, iter(frames)
 
     def get(i):
@@ -253,7 +254,7 @@ def run_v8(a, frames, wr):
             kept[len(kept) + get.dropped] = next(it)
         return kept[i]
     get.dropped = 0
-    v = (V9 if a.method == "v9" else V8)(lambda i: get(i)[2], n, a.step)
+    v = V8(lambda i: get(i)[2], n, a.step)
     reach = a.step * max(v.p.offsets)
     for t in range(0, n, a.step):
         for i in range(max(0, t - reach), min(n, t + reach + 1)):      # read in order, before the threads
@@ -278,6 +279,29 @@ def run_v8(a, frames, wr):
         for i in [i for i in kept if i < t + a.step - reach]:
             del kept[i]
             get.dropped += 1
+
+
+def run_v9(a, frames, wr):
+    """V9: the whole range is read first, to follow the points."""
+    kept = list(frames)
+    v = V9(lambda i: kept[i][2], len(kept), a.step)
+    for t in range(0, len(kept), a.step):
+        r = v.mask(t)
+        idx, small, gray = kept[t]
+        pts = small // 2
+        for (x, y), m in zip(r.points, r.moving):
+            cv2.circle(pts, (int(x), int(y)), 2, (0, 0, 255) if m > v.p.moving_point else (255, 120, 0), -1)
+        ev = np.repeat(np.repeat(r.evidence, v.p.block, 0), v.p.block, 1)
+        ev_img = small.copy()
+        ev_img[:ev.shape[0], :ev.shape[1]][ev] = (0, 220, 220)
+        n = int((r.moving > v.p.moving_point).sum())
+        panels = (label(small.copy(), f"frame {idx}, compared with {[j - t for j in r.used]}"),
+                  label(pts, f"points: {n} moving (red), {len(r.points) - n} static (blue)"),
+                  label(ev_img, "pixel evidence"),
+                  label(overlay_mask(small, r.mask), "mask"))
+        g = v.geometry(t, min(r.used, key=lambda j: abs(j - t))) if r.used else None
+        reg = Registration(g.H if g else np.eye(3), "projective", len(r.points), len(r.points) - n, float("nan"), g is not None)
+        wr.write(idx, r.mask, panels, reg, n)
 
 
 def run_8point(a, frames, wr):
@@ -388,11 +412,11 @@ def main() -> None:
     small = (int(round(W * scale)), int(round(H * scale)))
 
     out_dir = Path(a.out) / (Path(a.video).stem + ("" if a.method == "baseline" else "_" + a.method))
-    extra = {"baseline": "resid_median_px", "course": "diff_median", "v3": "epipole", "v4": "epipole", "8point": "f_inlier_share", "multi": "n_groups", "v8": "compared_with", "v9": "compared_with", "free": "ego_model"}[a.method]
+    extra = {"baseline": "resid_median_px", "course": "diff_median", "v3": "epipole", "v4": "epipole", "8point": "f_inlier_share", "multi": "n_groups", "v8": "compared_with", "v9": "moving_points", "free": "ego_model"}[a.method]
     a.n_frames = end - a.start + 1
     wr = Writer(out_dir, fps / a.step, (W, H), small, a.save_pngs, extra)
     frames = read_frames(cap, a.start, end, 1 if a.method in ("free", "v8", "v9") else a.step, small)
-    {"baseline": run_baseline, "course": run_course, "v3": run_v3, "v4": run_v3, "8point": run_8point, "multi": run_multi, "v8": run_v8, "v9": run_v8, "free": run_free}[a.method](a, frames, wr)
+    {"baseline": run_baseline, "course": run_course, "v3": run_v3, "v4": run_v3, "8point": run_8point, "multi": run_multi, "v8": run_v8, "v9": run_v9, "free": run_free}[a.method](a, frames, wr)
     wr.close()
 
 

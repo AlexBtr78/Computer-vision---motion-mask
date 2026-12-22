@@ -73,7 +73,7 @@ class Frames:
     """frames(i) -> (BGR, grey) at the working width; hallway video or a clip of data/clips/."""
 
     def __init__(self, clip="hallway", base=ROOT):
-        self.clip, self.cache = clip, {}
+        self.clip, self.cache, self.next = clip, {}, 0
         if clip == "hallway":
             self.cap = cv2.VideoCapture(str(base / "data/raw/indoor_hallway_handheld_30s.mp4"))
             self.n = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -88,8 +88,9 @@ class Frames:
             if self.cap is None:
                 f = cv2.imread(str(self.dir / f"{i:03d}.png"))
             else:
-                self.cap.set(cv2.CAP_PROP_POS_FRAMES, i)
-                f = self.cap.read()[1]
+                if i != self.next:              # seeking is slow, and frames are often read in order
+                    self.cap.set(cv2.CAP_PROP_POS_FRAMES, i)
+                f, self.next = self.cap.read()[1], i + 1
             small = cv2.resize(f, (WIDTH, round(f.shape[0] * WIDTH / f.shape[1])), interpolation=cv2.INTER_AREA)
             self.cache[i] = (small, cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))
         return self.cache[i]

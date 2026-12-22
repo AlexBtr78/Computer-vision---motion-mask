@@ -41,7 +41,6 @@ from motion_mask.pipeline_v4 import preset, process_pair_v4  # noqa: E402
 VIDEO = ROOT / "data/raw/indoor_hallway_handheld_30s.mp4"
 CLIPS = ROOT / "data/clips"
 _FREE = {}
-STREAMED = {"v8": V8, "v9": V9}
 _MULTI_MS = [float("nan")]     # time per pair of the last multi mask
 
 
@@ -86,7 +85,9 @@ class Frames:
     def read(self, i):
         if self.cap is None:
             return cv2.imread(str(CLIPS / self.clip / f"{i:03d}.png"))
-        self.cap.set(cv2.CAP_PROP_POS_FRAMES, i)
+        if i != getattr(self, "next", 0):              # seeking is slow; frames are often read in order
+            self.cap.set(cv2.CAP_PROP_POS_FRAMES, i)
+        self.next = i + 1
         return self.cap.read()[1]
 
     def __call__(self, i):
@@ -124,8 +125,10 @@ def masks_for(method, frames, t, step, memory, params=None, cache=True):
         # on a video each pair is registered once and reused by the whole window
         _MULTI_MS[0] = 1000 * ((t1 - t0) / len(Hs) + time.perf_counter() - t1)
         return mask
-    if method in STREAMED:
-        return STREAMED[method](lambda i: frames(i)[1], frames.n, step, params).mask(t).mask
+    if method == "v8":
+        return V8(lambda i: frames(i)[1], frames.n, step, params).mask(t).mask
+    if method == "v9":
+        return v9_of(frames, step, params).mask(t).mask
     if method == "8point":
         near = [s for s in (t - step, t, t + step) if s >= 0]
         return list(process_video([frames(s)[1] for s in near], 1, params))[near.index(t)].mask
@@ -149,10 +152,23 @@ def masks_for(method, frames, t, step, memory, params=None, cache=True):
     return track_memory(res, memory=memory)[-1] if memory else res[-1].mask
 
 
-def v8_ms(frames, t, step, params, count=3, method="v8"):
+def v9_of(frames, step, params=None):
+    """V9 reads the whole video once, to follow its points; kept for the other frames of the video."""
+    key = (step, repr(params))
+    kept = getattr(frames, "v9", None)
+    if kept is None or kept[0] != key:
+        for i in range(frames.n):                      # decoding is not timed
+            frames(i)
+        t0 = time.perf_counter()
+        v = V9(lambda i: frames(i)[1], frames.n, step, params)
+        frames.v9 = kept = (key, v, 1000 * (time.perf_counter() - t0) / len(range(0, frames.n, step)))
+    return kept[1]
+
+
+def v8_ms(frames, t, step, params, count=3):
     """Mean time per mask when a video is processed in order.  A mask alone would match four pairs of
     frames; on a video two of them were already matched for the frames before."""
-    v = STREAMED[method](lambda i: frames(i)[1], frames.n, step, params)
+    v = V8(lambda i: frames(i)[1], frames.n, step, params)
     reach = step * max(v.p.offsets)
     ts = [s for s in range(t - reach - count * step, t + 1, step) if s >= 0]
     for s in ts[:-count]:
@@ -185,8 +201,10 @@ def evaluate(methods, step=3, memory=3, out=ROOT / "outputs" / "eval_real.csv", 
                 ms = 1000 * (time.perf_counter() - t1) / pairs_for(name, memory)
                 if name.startswith("multi"):
                     ms = _MULTI_MS[0]
-                if name in STREAMED:
-                    ms = v8_ms(frames, t, step, params, method=name)
+                if name == "v8":
+                    ms = v8_ms(frames, t, step, params)
+                if name == "v9":                       # the points, shared by all the masks, + the mask
+                    ms += frames.v9[2]
                 if cache and name.startswith("free"):
                     ms = np.nan
                 rows.append(dict(method=m, clip=clip, frame=t, **real_scores(mask, g), ms_pair=ms))

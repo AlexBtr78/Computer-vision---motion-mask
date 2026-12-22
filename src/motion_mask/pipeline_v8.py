@@ -44,6 +44,7 @@ class V8Params:
     min_parallax: int = 25            # blocks off H but on their epipolar line; fewer: H is enough
     shift_tail: float = 2.0           # %, extreme shifts of the static blocks left out of the range
     max_shift: float = 48.0           # px
+    shift_step: float = 1.0           # px, step of the search along the lines
     block: int = 4                    # px, side of the blocks of the mask
     window: int = 6                   # px, window over which the difference is averaged
     noise: float = 2.0                # grey levels expected without texture ...
@@ -142,7 +143,7 @@ def residual(a, b, g: Geometry, p: V8Params):
     best = windowed(nearest_difference(lit, bw))
     if g.F is not None:
         x0, y0, ux, uy = _epipolar_start(g.F, px, py, xs, ys)
-        for s in np.arange(g.shifts[0], g.shifts[1] + 1e-6, 1.0, dtype=np.float32):
+        for s in np.arange(g.shifts[0], g.shifts[1] + 1e-6, p.shift_step, dtype=np.float32):
             bs = cv2.remap(b, x0 + s * ux, y0 + s * uy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
             best = np.minimum(best, windowed(cv2.absdiff(lit, bs)))
     return best, seen

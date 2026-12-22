@@ -31,12 +31,13 @@ Two complete solutions, measured on the same two ground truths (18 annotated fra
 | **V4** - course-first chain (blocks/lines registration without RANSAC, plane + parallax, rigid lines, YOLO instances) | 0.84 | 3.1 % | `04_v4_finale.ipynb` |
 | V4 without any network (strictly course tools + project ideas) | 0.09 | 1.2 % | `04_v4_finale.ipynb` |
 | **Free approach** - no constraint (RAFT flow, MAGSAC++ epipolar geometry, Depth Anything V2, YOLO11m-seg + ByteTrack) | 0.88 | 1.9 % | `05_approche_libre.ipynb` |
-| **multi** - evidence over several frames, bodies filled by line segments, no network | 0.29 | 5.7 % | log in `docs/multiframe_log.md` |
-| **V8** - as multi, and static points may lie at any depth (8-point epipolar lines), no network | 0.19* | 3.8 %* | log in `docs/v8_log.md` |
+| **V7** (`multi`) - evidence over several frames, bodies filled by line segments, no network | 0.29 | 5.7 % | `07_v7_several_frames.ipynb`, log in `docs/multiframe_log.md` |
+| **V8** - as multi, and static points may lie at any depth (8-point epipolar lines), no network | 0.19* | 3.8 %* | `08_v8_epipolar_search.ipynb`, log in `docs/v8_log.md` |
+| **V9** - points followed through the video say what moves, a pixel comparison says where it ends, no network | 0.28* | 4.3 %* | `09_v9_followed_points.ipynb`, log in `docs/v9_log.md` |
 
-\* Scored with the corrected hallway labels (plant and door), where multi gets 0.29 / 5.1 %. On the five development clips: V8 0.65 / 3.3 %, multi 0.47 / 13.1 %, V4 without network 0.37 / 8.1 %. Not yet tested on unseen clips.
+\* Scored with the corrected hallway labels (plant and door), where multi gets 0.29 / 5.1 %. On the five development clips: V9 0.71 / 2.4 %, V8 0.65 / 3.3 %, multi 0.47 / 13.1 %, V4 without network 0.37 / 8.1 %. V8 and V9 are not yet tested on unseen clips.
 
-A variant of V4 without network takes its camera motion from a hand-written normalized 8-point algorithm (`--method 8point`, [`docs/rounds_8point.md`](docs/rounds_8point.md)): 1.7 % false positives instead of 3.9 % on the development clips at a similar IoU (0.47 / 0.42), without morphology or edge-closed regions.
+**V6** (`06_v6_eight_point.ipynb`), a variant of V4 without network, takes its camera motion from a hand-written normalized 8-point algorithm (`--method 8point`, [`docs/rounds_8point.md`](docs/rounds_8point.md)): 1.7 % false positives instead of 3.9 % on the development clips at a similar IoU (0.47 / 0.42), without morphology or edge-closed regions.
 
 Earlier versions are kept for comparison: v1 (OpenCV Lucas-Kanade + RANSAC + Farneback, notebook 01), v2 (course chain + project ideas, notebook 02), v3 (relief, moving blocks, instances, notebook 03). Developed for the *Scene Geometry I & II* course; [`docs/course_vs_external.md`](docs/course_vs_external.md) says which parts come from the course and which from external sources.
 
@@ -44,9 +45,9 @@ Earlier versions are kept for comparison: v1 (OpenCV Lucas-Kanade + RANSAC + Far
 
 ```
 versions.json        list of versions and the active one
-archive/             frozen versions, never edited; notebooks 01 to 05 and builders/ listed below are
-                     in archive/v1-v5/notebooks/
-notebooks/active.ipynb  runs the active version
+archive/             frozen versions, never edited; notebooks 01 to 05 are in archive/v1-v5/notebooks/
+notebooks/           active.ipynb runs the active version; 06 to 09 explain V6 to V9
+                     (build_versions.py writes and runs them)
 data/raw/            input videos, named <scene>_<camera>_<duration>.mp4
 src/motion_mask/     v1: registration.py, flow.py, pipeline.py
                      course chain: edges.py, lines.py (Hough), incidence.py (H from constraints),
@@ -55,15 +56,13 @@ src/motion_mask/     v1: registration.py, flow.py, pipeline.py
                      v3: relief.py (parallax, epipole), segmentation.py (YOLO, optional),
                      pipeline_v3.py; v4: pipeline_v4.py
                      8point: fundamental.py (normalized 8-point), pipeline_epipolar.py
+                     v7: multiframe.py, pipeline_multi.py; v8: pipeline_v8.py; v9: tracks.py, pipeline_v9.py
                      evaluation.py (synthetic ground truth, planar and with relief; real-video scores)
 src/motion_free/     the free approach: flow.py (RAFT), ego.py (F / H by MAGSAC++),
                      depth.py (Depth Anything V2), objects.py (YOLO11m-seg + ByteTrack), pipeline.py
 scripts/             run_pipeline.py (command line), benchmark.py (synthetic benchmarks),
                      eval_real.py (scores and time per pair on the annotated frames),
                      fetch_clips.py (frames of the dev and test clips)
-notebooks/           01_step_by_step.ipynb (v1, one frame pair), 02_course_vs_external.ipynb (v1 vs v2),
-                     03_relief_fusion_objects.ipynb (v3), 04_v4_finale.ipynb (V4, full write-up),
-                     05_approche_libre.ipynb (free approach); builders/ regenerate their cells
 data/annotations/    hallway/: real-video ground truth (18 frames, how it was made in its README);
                      five more clips in a dev and a test set (sets.json, README.md, draft outlines)
 data/clips/          frames of these clips, from scripts/fetch_clips.py (git-ignored)
@@ -109,6 +108,7 @@ python scripts/run_pipeline.py --method v4 --start 60 --end 330 --step 3 --memor
 python scripts/run_pipeline.py --method v4 --course --start 60 --end 330 --step 3   # no network
 python scripts/run_pipeline.py --method multi --start 60 --end 330 --step 3         # no network, whole bodies
 python scripts/run_pipeline.py --method v8 --start 60 --end 330 --step 3            # the same, and near static objects
+python scripts/run_pipeline.py --method v9 --start 60 --end 330 --step 3            # slow bodies too, tighter outline
 python scripts/run_pipeline.py --method free --start 60 --end 200 --step 3         # ~20 s per pair on CPU
 python scripts/eval_real.py --methods v1 v3 v4 v4-cours 8point multi free                      # annotated frames
 ```
