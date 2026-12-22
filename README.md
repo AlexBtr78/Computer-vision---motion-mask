@@ -10,7 +10,7 @@ Status: **final**. Two complete solutions, measured on the same two ground truth
 | V4 without any network (strictly course tools + project ideas) | 0.09 | 1.2 % | `04_v4_finale.ipynb` |
 | **Free approach** - no constraint (RAFT flow, MAGSAC++ epipolar geometry, Depth Anything V2, YOLO11m-seg + ByteTrack) | 0.88 | 1.9 % | `05_approche_libre.ipynb` |
 
-A variant of V4 without network takes its camera motion from a hand-written normalized 8-point algorithm (`--method 8point`, [`docs/rounds_8point.md`](docs/rounds_8point.md)): 1.7 % false positives instead of 3.9 % on the development clips at a similar IoU (0.47 / 0.42), without morphology or edge-closed regions.
+A variant of V4 without network takes its camera motion from a hand-written normalized 8-point algorithm (`--method 8point`, [`docs/rounds_8point.md`](docs/rounds_8point.md)): 2.4 % false positives instead of 8.1 % on the development clips at the same IoU (0.37), without morphology or edge-closed regions.
 
 Earlier versions are kept for comparison: v1 (OpenCV Lucas-Kanade + RANSAC + Farneback, notebook 01), v2 (course chain + project ideas, notebook 02), v3 (relief, moving blocks, instances, notebook 03). Developed for the *Scene Geometry I & II* course; [`docs/course_vs_external.md`](docs/course_vs_external.md) says which parts come from the course and which from external sources.
 
@@ -94,7 +94,7 @@ V4 without network, camera motion by the 8-point algorithm:
 ```bash
 python scripts/run_pipeline.py --method 8point --start 60 --end 330 --step 3
 python scripts/benchmark_fundamental.py            # outlier steps on synthetic points
-python scripts/ablate_epipolar.py --set hallway dev   # each change alone (~2 min)
+python scripts/ablate_epipolar.py --set hallway dev   # each change alone (~4 min)
 ```
 
 v3 (relief + moving blocks + objects + memory), and its benchmark on scenes with relief:
