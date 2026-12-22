@@ -81,7 +81,7 @@ python scripts/eval_real.py --methods v1 v3 v4 v4-cours free                    
 Development and test clips (see [`data/annotations/README.md`](data/annotations/README.md)). The test clips are for the final score only:
 
 ```bash
-python scripts/fetch_clips.py                       # 1.6 GB download, once
+python scripts/fetch_clips.py --set dev             # 1.6 GB download, once (--set test: 0.8 GB)
 python scripts/eval_real.py --set dev               # use this while improving a method
 python scripts/eval_real.py --set test --final      # final score, never to choose a setting
 ```

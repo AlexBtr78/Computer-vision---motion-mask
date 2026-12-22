@@ -1,0 +1,48 @@
+{
+ "12": [
+  {"label": "M", "what": "dancers", "davis": [1, 2, 3, 4, 5, 6, 7, 8]},
+  {"label": "A", "what": "background dancer without a DAVIS mask", "box": [129, 71, 159, 165]},
+  {"label": "A", "what": "background dancer without a DAVIS mask", "box": [63, 68, 83, 168]},
+  {"label": "A", "what": "other people, where they move slightly", "crowd": true}
+ ],
+ "23": [
+  {"label": "M", "what": "dancers", "davis": [1, 2, 3, 4, 5, 6, 7, 8]},
+  {"label": "A", "what": "background dancer without a DAVIS mask", "box": [32, 68, 93, 172]},
+  {"label": "A", "what": "background dancer without a DAVIS mask", "box": [128, 70, 162, 147]},
+  {"label": "A", "what": "other people, where they move slightly", "crowd": true}
+ ],
+ "34": [
+  {"label": "M", "what": "dancers", "davis": [1, 2, 3, 4, 5, 6, 7, 8]},
+  {"label": "A", "what": "background dancer without a DAVIS mask", "box": [41, 66, 81, 169]},
+  {"label": "A", "what": "background dancer without a DAVIS mask", "box": [131, 68, 152, 164]},
+  {"label": "A", "what": "other people, where they move slightly", "crowd": true}
+ ],
+ "44": [
+  {"label": "M", "what": "dancers", "davis": [1, 2, 3, 4, 5, 6, 7, 8]},
+  {"label": "A", "what": "background dancer without a DAVIS mask", "box": [0, 61, 64, 191]},
+  {"label": "A", "what": "background dancer without a DAVIS mask", "box": [80, 75, 131, 161]},
+  {"label": "A", "what": "background dancer without a DAVIS mask", "box": [594, 131, 640, 279]},
+  {"label": "A", "what": "other people, where they move slightly", "crowd": true}
+ ],
+ "55": [
+  {"label": "M", "what": "dancers", "davis": [1, 2, 3, 4, 5, 6, 7, 8]},
+  {"label": "A", "what": "background dancer without a DAVIS mask", "box": [51, 46, 92, 186]},
+  {"label": "A", "what": "background dancer without a DAVIS mask", "box": [224, 63, 247, 155]},
+  {"label": "A", "what": "background dancer without a DAVIS mask", "box": [151, 65, 174, 93]},
+  {"label": "A", "what": "people at the edge of the hall", "box": [29, 66, 60, 168]},
+  {"label": "A", "what": "people at the edge of the hall", "box": [0, 63, 13, 176]},
+  {"label": "A", "what": "people at the edge of the hall", "box": [8, 117, 23, 170]},
+  {"label": "A", "what": "other people, where they move slightly", "crowd": true}
+ ],
+ "66": [
+  {"label": "M", "what": "dancers", "davis": [1, 2, 3, 4, 5, 6, 7, 8]},
+  {"label": "A", "what": "background dancer without a DAVIS mask", "box": [95, 58, 163, 183]},
+  {"label": "A", "what": "background dancer without a DAVIS mask", "box": [188, 68, 217, 153]},
+  {"label": "A", "what": "background dancer without a DAVIS mask", "box": [266, 59, 284, 120]},
+  {"label": "A", "what": "people at the edge of the hall", "box": [78, 63, 110, 165]},
+  {"label": "A", "what": "people at the edge of the hall", "box": [33, 60, 63, 174]},
+  {"label": "A", "what": "people at the edge of the hall", "box": [5, 54, 46, 182]},
+  {"label": "A", "what": "people at the edge of the hall", "box": [59, 117, 71, 166]},
+  {"label": "A", "what": "other people, where they move slightly", "crowd": true}
+ ]
+}
