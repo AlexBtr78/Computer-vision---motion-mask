@@ -1,0 +1,53 @@
+{
+  "active": "v4-no-network",
+  "versions": {
+    "v1": {
+      "title": "Lucas-Kanade + RANSAC + Farneback flow (own approach, Report 1)",
+      "code": "archive/v1-v5",
+      "method": "v1",
+      "pairs": 1,
+      "notebook": "archive/v1-v5/notebooks/01_step_by_step.ipynb",
+      "requirements": "requirements.txt"
+    },
+    "v2": {
+      "title": "lines and blocks, no RANSAC, no optical flow",
+      "code": "archive/v1-v5",
+      "method": "v2",
+      "pairs": 1,
+      "notebook": "archive/v1-v5/notebooks/02_course_vs_external.ipynb",
+      "requirements": "requirements.txt"
+    },
+    "v3": {
+      "title": "V2 + relief, moving blocks, segmentation network",
+      "code": "archive/v1-v5",
+      "method": "v3",
+      "pairs": 4,
+      "notebook": "archive/v1-v5/notebooks/03_relief_fusion_objects.ipynb",
+      "requirements": "requirements.txt + ultralytics lap"
+    },
+    "v4": {
+      "title": "V3 + rigid lines, fallback epipole, movable classes",
+      "code": "archive/v1-v5",
+      "method": "v4",
+      "pairs": 4,
+      "notebook": "archive/v1-v5/notebooks/04_v4_finale.ipynb",
+      "requirements": "requirements.txt + ultralytics lap"
+    },
+    "v4-no-network": {
+      "title": "V4 without its segmentation network",
+      "code": "archive/v1-v5",
+      "method": "v4-cours",
+      "pairs": 4,
+      "notebook": "archive/v1-v5/notebooks/04_v4_finale.ipynb",
+      "requirements": "requirements.txt"
+    },
+    "v5": {
+      "title": "free approach: RAFT, MAGSAC++, Depth Anything V2, YOLO11m-seg",
+      "code": "archive/v1-v5",
+      "method": "free",
+      "pairs": 5,
+      "notebook": "archive/v1-v5/notebooks/05_approche_libre.ipynb",
+      "requirements": "requirements-free.txt"
+    }
+  }
+}

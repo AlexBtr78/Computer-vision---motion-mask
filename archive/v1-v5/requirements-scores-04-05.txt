@@ -1,0 +1,13 @@
+# Versions that give the scores on the 18 annotated frames and the numbers of notebook 04 (Python 3.13)
+opencv-python==4.13.0.92
+numpy==2.5.5
+matplotlib==3.11.2
+notebook>=7
+# V3, V4 and V5 (segmentation network)
+torch==2.16.0
+torchvision==0.29.2
+ultralytics==8.4.253
+lap==0.5.14
+# V5 only. Afterwards check with "pip list" that opencv-python is the only OpenCV package.
+ptlflow==0.5.0
+transformers==5.27.1
