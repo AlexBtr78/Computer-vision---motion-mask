@@ -7,7 +7,7 @@ Code: `src/motion_mask/multiframe.py`, `registration_best.py`, `pipeline_multi.p
 | | hallway (18 frames) IoU / false pos. | loading + dance-twirl (12 frames) IoU / false pos. | time per pair (4 CPU cores) |
 |---|---|---|---|
 | V4 without network | 0.09 / 1.2 % | 0.42 / 3.9 % | 0.6 to 1.0 s |
-| 8-point pipeline, no filling, as merged at round 9 | 0.05 / 0.2 % | 0.45 / 0.7 % | 0.55 to 0.8 s |
+| 8-point pipeline, no filling (`docs/rounds_8point.md`) | 0.09 / 0.9 % | 0.47 / 1.7 % | 0.6 to 0.75 s |
 | **multi (this stage)** | **0.29 / 5.7 %** | **0.67 / 6.9 %** | **0.15 to 0.19 s** |
 
 IoU: overlap with the annotated moving area. False positives: share of the static pixels wrongly marked.
