@@ -12,6 +12,7 @@ Methods (--method):
     multi      evidence over several frames, bodies filled, no network (use --step 3)
     v8         multi + depth: a static point may also shift along its epipolar line, so near objects
                are not taken for moving ones; no network (use --step 3)
+    v9         v8 with a mask that follows the outline of bodies more closely (use --step 3)
     v4         final course-first version (notebook 04): v3 + rigid lines, fallback epipole,
                registration guard, movable classes; --course for the network-free preset
     8point     v4 without network, camera motion by a hand-written normalized 8-point algorithm,
@@ -54,6 +55,7 @@ from motion_mask.pipeline_v3 import V3Params, process_pair_v3, track_memory  # n
 from motion_mask.multiframe import MultiParams  # noqa: E402
 from motion_mask.pipeline_multi import stream_masks  # noqa: E402
 from motion_mask.pipeline_v8 import V8  # noqa: E402
+from motion_mask.pipeline_v9 import V9  # noqa: E402
 from motion_mask.registration import Registration  # noqa: E402
 from motion_mask.pipeline_v4 import preset as v4_preset, process_pair_v4  # noqa: E402
 
@@ -243,7 +245,7 @@ def run_multi(a, frames, wr):
 
 
 def run_v8(a, frames, wr):
-    """V8 on every --step-th frame.  frames: all the frames, as closer ones are used on fast pans."""
+    """V8 or V9 on every --step-th frame.  frames: all the frames, as closer ones are used on fast pans."""
     kept, n, it = {}, a.n_frames, iter(frames)
 
     def get(i):
@@ -251,7 +253,7 @@ def run_v8(a, frames, wr):
             kept[len(kept) + get.dropped] = next(it)
         return kept[i]
     get.dropped = 0
-    v = V8(lambda i: get(i)[2], n, a.step)
+    v = (V9 if a.method == "v9" else V8)(lambda i: get(i)[2], n, a.step)
     reach = a.step * max(v.p.offsets)
     for t in range(0, n, a.step):
         for i in range(max(0, t - reach), min(n, t + reach + 1)):      # read in order, before the threads
@@ -351,7 +353,7 @@ def main() -> None:
     ap.add_argument("--end", type=int, default=-1, help="last frame index (inclusive), -1 = end")
     ap.add_argument("--step", type=int, default=1, help="frame gap between the two frames of a pair")
     ap.add_argument("--width", type=int, default=640, help="working width (px); the mask is upsampled back")
-    ap.add_argument("--method", choices=["baseline", "course", "v3", "v4", "8point", "multi", "v8", "free"], default="baseline")
+    ap.add_argument("--method", choices=["baseline", "course", "v3", "v4", "8point", "multi", "v8", "v9", "free"], default="baseline")
     ap.add_argument("--save-pngs", action="store_true", help="also write lossless PNG masks")
     g = ap.add_argument_group("baseline (v1)")
     g.add_argument("--matcher", choices=["lk", "sift", "orb"], default="lk",
@@ -386,11 +388,11 @@ def main() -> None:
     small = (int(round(W * scale)), int(round(H * scale)))
 
     out_dir = Path(a.out) / (Path(a.video).stem + ("" if a.method == "baseline" else "_" + a.method))
-    extra = {"baseline": "resid_median_px", "course": "diff_median", "v3": "epipole", "v4": "epipole", "8point": "f_inlier_share", "multi": "n_groups", "v8": "compared_with", "free": "ego_model"}[a.method]
+    extra = {"baseline": "resid_median_px", "course": "diff_median", "v3": "epipole", "v4": "epipole", "8point": "f_inlier_share", "multi": "n_groups", "v8": "compared_with", "v9": "compared_with", "free": "ego_model"}[a.method]
     a.n_frames = end - a.start + 1
     wr = Writer(out_dir, fps / a.step, (W, H), small, a.save_pngs, extra)
-    frames = read_frames(cap, a.start, end, 1 if a.method in ("free", "v8") else a.step, small)
-    {"baseline": run_baseline, "course": run_course, "v3": run_v3, "v4": run_v3, "8point": run_8point, "multi": run_multi, "v8": run_v8, "free": run_free}[a.method](a, frames, wr)
+    frames = read_frames(cap, a.start, end, 1 if a.method in ("free", "v8", "v9") else a.step, small)
+    {"baseline": run_baseline, "course": run_course, "v3": run_v3, "v4": run_v3, "8point": run_8point, "multi": run_multi, "v8": run_v8, "v9": run_v8, "free": run_free}[a.method](a, frames, wr)
     wr.close()
 
 

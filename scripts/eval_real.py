@@ -35,11 +35,13 @@ from motion_mask.pipeline_multi import register_sequence  # noqa: E402
 from motion_mask.pipeline_epipolar import process_video  # noqa: E402
 from motion_mask.pipeline_v3 import V3Params, process_pair_v3, track_memory  # noqa: E402
 from motion_mask.pipeline_v8 import V8  # noqa: E402
+from motion_mask.pipeline_v9 import V9  # noqa: E402
 from motion_mask.pipeline_v4 import preset, process_pair_v4  # noqa: E402
 
 VIDEO = ROOT / "data/raw/indoor_hallway_handheld_30s.mp4"
 CLIPS = ROOT / "data/clips"
 _FREE = {}
+STREAMED = {"v8": V8, "v9": V9}
 _MULTI_MS = [float("nan")]     # time per pair of the last multi mask
 
 
@@ -122,8 +124,8 @@ def masks_for(method, frames, t, step, memory, params=None, cache=True):
         # on a video each pair is registered once and reused by the whole window
         _MULTI_MS[0] = 1000 * ((t1 - t0) / len(Hs) + time.perf_counter() - t1)
         return mask
-    if method == "v8":
-        return V8(lambda i: frames(i)[1], frames.n, step, params).mask(t).mask
+    if method in STREAMED:
+        return STREAMED[method](lambda i: frames(i)[1], frames.n, step, params).mask(t).mask
     if method == "8point":
         near = [s for s in (t - step, t, t + step) if s >= 0]
         return list(process_video([frames(s)[1] for s in near], 1, params))[near.index(t)].mask
@@ -147,10 +149,10 @@ def masks_for(method, frames, t, step, memory, params=None, cache=True):
     return track_memory(res, memory=memory)[-1] if memory else res[-1].mask
 
 
-def v8_ms(frames, t, step, params, count=3):
+def v8_ms(frames, t, step, params, count=3, method="v8"):
     """Mean time per mask when a video is processed in order.  A mask alone would match four pairs of
     frames; on a video two of them were already matched for the frames before."""
-    v = V8(lambda i: frames(i)[1], frames.n, step, params)
+    v = STREAMED[method](lambda i: frames(i)[1], frames.n, step, params)
     reach = step * max(v.p.offsets)
     ts = [s for s in range(t - reach - count * step, t + 1, step) if s >= 0]
     for s in ts[:-count]:
@@ -183,8 +185,8 @@ def evaluate(methods, step=3, memory=3, out=ROOT / "outputs" / "eval_real.csv", 
                 ms = 1000 * (time.perf_counter() - t1) / pairs_for(name, memory)
                 if name.startswith("multi"):
                     ms = _MULTI_MS[0]
-                if name == "v8":
-                    ms = v8_ms(frames, t, step, params)
+                if name in STREAMED:
+                    ms = v8_ms(frames, t, step, params, method=name)
                 if cache and name.startswith("free"):
                     ms = np.nan
                 rows.append(dict(method=m, clip=clip, frame=t, **real_scores(mask, g), ms_pair=ms))
@@ -217,7 +219,7 @@ def summarize(rows):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--methods", nargs="+", default=["v1", "v2", "v3", "v4", "v4-cours"],
-                    help="v1 v2 v3 v4 v4-cours 8point multi multi-outline v8 free")
+                    help="v1 v2 v3 v4 v4-cours 8point multi multi-outline v8 v9 free")
     ap.add_argument("--step", type=int, default=3)
     ap.add_argument("--memory", type=int, default=3)
     ap.add_argument("--set", default="hallway", help="hallway, dev, test, or the name of one clip")
