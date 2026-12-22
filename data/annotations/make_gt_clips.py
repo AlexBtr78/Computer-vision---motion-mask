@@ -3,9 +3,11 @@
     python data/annotations/make_gt_clips.py [clip ...]     # needs ultralytics and scripts/fetch_clips.py
 
 Each entry of labels.json is one object: label M (moving), A (ambiguous) or S (static), a box and
-optional points inside the object, all in pixels of the frame resized to a width of 640.  SAM 2.1-B turns them into an outline.
+optional points inside the object (and "avoid" points outside it), all in pixels of the frame resized to a width of 640.  SAM 2.1-B turns them into an outline.
 Instead of a box, "davis" lists the object numbers of the mask drawn by the DAVIS annotators, used as it is
 ("holes": true ignores what is seen through it, such as a wheel), and "area" ignores a whole rectangle.
+"polygon" gives the outline itself, as a list of points.  "thin": true keeps an object that is too thin to have pixels
+outside the ignored band (a skateboard) as moving.
 An entry with "crowd": true marks as ambiguous the parts of the spectators that move slightly (crowd_motion).
 Visual checks are written to outputs/gt_check/<clip>.jpg."""
 import json, sys
@@ -13,7 +15,8 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from ultralytics import SAM, YOLO
+from ultralytics import YOLO
+from ultralytics.models.sam import SAM2Predictor
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
@@ -60,9 +63,11 @@ def crowd_motion(read, t, yolo, gap=6, min_px=1.0, main_of=None):
 
 
 def label_map(frame, objects, sam, crowd=None, davis=None):
-    """0 static/background, 1 moving, 2 ambiguous, 3 band around moving boundaries."""
+    """0 static/background, 1 moving, 2 ambiguous, 3 band around moving boundaries.
+    Also returns the moving mask before the band is removed, for the visual check."""
     H = frame.shape[0]
     gt = np.zeros((H, W), np.uint8)
+    thin = np.zeros((H, W), bool)
     for o in objects:
         if o["label"] == "S" or o.get("crowd"):
             continue
@@ -75,14 +80,19 @@ def label_map(frame, objects, sam, crowd=None, davis=None):
             if o.get("holes"):
                 outer, _ = cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
                 gt[(cv2.drawContours(m.copy(), outer, -1, 1, -1) > 0) & (davis == 0)] = 2
+        elif "polygon" in o:
+            m = cv2.fillPoly(np.zeros((H, W), np.uint8), [np.int32(o["polygon"])], 1)
         else:
             prompt = dict(bboxes=[o["box"]])
             if "points" in o:
-                prompt.update(points=[o["points"]], labels=[[1] * len(o["points"])])
-            m = sam(frame, verbose=False, **prompt)[0].masks.data[0].cpu().numpy() > 0.5
+                outside = o.get("avoid", [])
+                prompt.update(points=[o["points"] + outside], labels=[[1] * len(o["points"]) + [0] * len(outside)])
+            m = sam(**prompt)[0].masks.data[0].cpu().numpy() > 0.5
             m = cv2.resize(m.astype(np.uint8), (W, H), interpolation=cv2.INTER_NEAREST)
         if o["label"] == "M":
             gt[(m > 0) & (gt != 2)] = 1
+            if o.get("thin"):
+                thin |= m > 0
         else:
             gt[cv2.dilate(m, K(7)) > 0] = 2
     if crowd is not None:
@@ -90,12 +100,15 @@ def label_map(frame, objects, sam, crowd=None, davis=None):
     mv = (gt == 1).astype(np.uint8)
     band = (cv2.dilate(mv, K(5)) - cv2.erode(mv, K(5))) > 0
     gt[band & (gt != 2)] = 3
-    return gt
+    gt[thin & (gt == 3)] = 1
+    return gt, mv > 0
 
 
 def main():
     clips = sys.argv[1:] or list(json.loads((HERE / "sets.json").read_text())["clips"])
-    sam, yolo = SAM("sam2.1_b.pt"), YOLO("yolo11m-seg.pt")
+    sam = SAM2Predictor(overrides=dict(task="segment", mode="predict", model="sam2.1_b.pt", imgsz=1024, conf=0.25,
+                                       save=False, verbose=False))
+    yolo = YOLO("yolo11m-seg.pt")
     check = ROOT / "outputs" / "gt_check"
     check.mkdir(parents=True, exist_ok=True)
     for clip in clips:
@@ -110,11 +123,15 @@ def main():
             if any(o.get("crowd") for o in objects):
                 crowd = crowd_motion(read, int(t), yolo, main_of=(lambda i: (masks(i) > 0).astype(np.uint8)) if use_davis else None)
             davis = cv2.resize(masks(int(t)), f.shape[1::-1], interpolation=cv2.INTER_NEAREST) if use_davis else None
-            gt = label_map(f, objects, sam, crowd, davis)
+            if any("box" in o and o["label"] != "S" for o in objects):
+                sam.set_image(f)          # encoded once per frame, then one quick query per object
+            gt, moving = label_map(f, objects, sam, crowd, davis)
             cv2.imwrite(str(HERE / clip / f"gt_{int(t):03d}.png"), gt)
             v = f.copy()
-            for value, colour in ((1, (0, 0, 255)), (2, (255, 255, 0))):
-                v[gt == value] = (0.5 * v[gt == value] + 0.5 * np.array(colour)).astype(np.uint8)
+            for area, colour in ((moving, (0, 0, 255)), (gt == 2, (255, 255, 0))):
+                v[area] = (0.5 * v[area] + 0.5 * np.array(colour)).astype(np.uint8)
+            (check / clip).mkdir(exist_ok=True)
+            cv2.imwrite(str(check / clip / f"{int(t):03d}.png"), v)
             cv2.putText(v, f"{clip} {t}", (5, 22), 0, 0.7, (255, 255, 255), 2)
             tiles.append(v)
         cv2.imwrite(str(check / f"{clip}.jpg"), np.vstack([np.hstack(tiles[i:i + 2]) for i in range(0, len(tiles), 2)]))

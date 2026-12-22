@@ -9,12 +9,18 @@
 | `test` | `lady-running`, `lindy-hop`, `bike-packing`, `stroller`, `skate-park` (6 frames each) | final score only; no setting may be chosen on them |
 
 **Status.** The labels and outlines were prepared by Claude (an AI assistant). The author of the project checked
-`loading`, `dance-twirl`, `lab-coat` and the hallway persons and plant on 2026-12-22. `bike-packing` was accepted
-later that day. `parkour`, `soapbox` and the hallway doors have not been commented on, and the new labels of `lady-running`, `lindy-hop`
-and `skate-park` have not been checked yet.
+`loading`, `dance-twirl`, `lab-coat` and the hallway persons and plant on 2026-12-22. Later that day
+the author confirmed the hallway doors and reviewed the test clips twice; the corrections of the second review (fourth version below) have
+not been checked yet. `parkour` and `soapbox` have not been commented on.
 
 ## Changes
 
+* **2026-12-22, fourth version, test clips only** (still no method run on them), after the author's review:
+  * `lady-running`: the person in a dark cardigan counts as moving. They walk at about the speed of the camera, so they stay at the
+    same place in the image, but they pass the wall and the windows.
+  * `skate-park`: the skateboard of the main skater is kept as moving. Before, the ignored band along its edges covered all of it. The
+    child with the blue helmet, and other people who turn or step in place, count as moving in the frames where they do.
+  * `bike-packing`: the reflection of the person in the mirror on the wall counts as moving.
 * **2026-12-22, third version, test clips only** (no method had been run on them): nothing is ignored any more in `lady-running`,
   `lindy-hop` and `skate-park`, at the author's request. Every person there is now moving or static. In `lady-running` frame 40 the
   box of the walking person was on a seated person by mistake; it is corrected.
@@ -32,12 +38,12 @@ An object counts as moving when its motion between frames t-6, t and t+6 would h
 movements (a head, a hand, a held object that stays in place) are ignored, neither moving nor static.
 
 * An object carried, ridden or pushed by a moving person counts as moving (box, cart, bicycle, stroller).
-* Cast shadows and reflections count as static.
+* An object that moves counts as moving even if it is part of the building, such as a door while it opens or closes.
+* Cast shadows and reflections on the floor count as static. The reflection of a moving person in a mirror counts as moving.
 * Spectators count as static, except the parts that move visibly, which are ignored in `dance-twirl`, where they are
   found automatically (`crowd_motion` in `make_gt_clips.py`).
-* `lady-running`, `lindy-hop`, `skate-park`: nothing is ignored. A person who walks, skates or dances is moving as a whole. A person who
-  stays in place, seated or standing, is static as a whole, even if a hand or the head moves. As a guide, a shift of about 2 pixels
-  (frame 854 pixels wide) at t-6 or t+6 counted as moving, unless it came from parallax or from someone passing in front.
+* `lady-running`, `lindy-hop`, `skate-park`: nothing is ignored. A person who walks, skates, dances, turns or steps is moving as a
+  whole. A person who sits or stands in place is static as a whole, even if a hand or the head moves. This was judged by eye on aligned frames.
 * `lab-coat`: nothing is labelled moving, so it has no IoU. It measures the false positives on people who stand still while
   the camera approaches. One person, whose hands move a little, is ignored.
 * `bike-packing`: what is seen through the wheels and the frame is ignored; so is the bicycle in frame 32, where it stays still.
