@@ -1,0 +1,10 @@
+# Free approach (notebook 05, src/motion_free) - on top of requirements.txt
+# Install, then CHECK that only one OpenCV package is left:
+#   pip install -r requirements-free.txt
+#   pip uninstall -y opencv-python-headless opencv-contrib-python   # pulled by ptlflow, they overwrite cv2
+#   pip install --force-reinstall --no-deps "opencv-python==4.13.0.92"
+#   pip list | grep -i opencv        # -> only opencv-python
+ultralytics>=8.3
+lap>=0.5.12
+ptlflow==0.5.0
+transformers>=4.45

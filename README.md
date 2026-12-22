@@ -2,7 +2,29 @@
 
 Creating a mask to separate moving objects from static objects, in video taken with a moving monocular camera.
 
-Status: **final**. Two complete solutions, measured on the same two ground truths (18 annotated frames of the real video, and synthetic scenes with relief):
+## Versions
+
+`versions.json` lists every version and names the active one. `notebooks/active.ipynb` runs the active version, wherever its code is.
+
+```bash
+python scripts/versions.py list            # all versions, * = active
+python scripts/versions.py use v4          # switch, then run notebooks/active.ipynb again
+python scripts/versions.py run v1          # scores of one version, without switching
+python scripts/versions.py check           # do the archived versions still give their recorded scores?
+python scripts/versions.py archive v6      # freeze a finished version
+```
+
+* **Archived versions** are in [`archive/`](archive/README.md). Each folder has its own code, notebooks, video, labels and scores, and is never edited. V1 to V5, the versions of Report 1, are in [`archive/v1-v5/`](archive/v1-v5/README.md).
+* **New versions** are written in `src/` and `scripts/`, on top of an older version or from scratch. To add one, give it a method name in `masks_for` of `scripts/eval_real.py`, then an entry in `versions.json` with `"code": "."`. Archive it when it is finished.
+* `src/` still holds the code of V1 to V5 as a starting point. It can be changed or removed, since the archived versions do not use it.
+
+The active version, V4 without its network, is provisional: Report 2 allows no segmentation network, and its final method is not chosen yet.
+
+## Results of V1 to V5
+
+Notebooks: [V1](archive/v1-v5/notebooks/01_step_by_step.ipynb), [V2](archive/v1-v5/notebooks/02_course_vs_external.ipynb), [V3](archive/v1-v5/notebooks/03_relief_fusion_objects.ipynb), [V4](archive/v1-v5/notebooks/04_v4_finale.ipynb), [V5](archive/v1-v5/notebooks/05_approche_libre.ipynb).
+
+Two complete solutions, measured on the same two ground truths (18 annotated frames of the real video, and synthetic scenes with relief):
 
 | | real video: IoU | real video: false positives | notebook |
 |---|---|---|---|
@@ -15,6 +37,10 @@ Earlier versions are kept for comparison: v1 (OpenCV Lucas-Kanade + RANSAC + Far
 ## Layout
 
 ```
+versions.json        list of versions and the active one
+archive/             frozen versions, never edited; notebooks 01 to 05 and builders/ listed below are
+                     in archive/v1-v5/notebooks/
+notebooks/active.ipynb  runs the active version
 data/raw/            input videos, named <scene>_<camera>_<duration>.mp4
 src/motion_mask/     v1: registration.py, flow.py, pipeline.py
                      course chain: edges.py, lines.py (Hough), incidence.py (H from constraints),
@@ -96,11 +122,11 @@ Outputs, in `outputs/<video name>/`:
 
 ## Notebook: understand each step
 
-`notebooks/01_step_by_step.ipynb` runs the pipeline on a single frame pair, one idea per section, each tagged **Course** (Scene Geometry I / II) or **External**. Results are already saved in the file, so it can be read on GitHub without running anything. To run it: `pip install -r requirements.txt`, then `jupyter notebook notebooks/01_step_by_step.ipynb`.
+`archive/v1-v5/notebooks/01_step_by_step.ipynb` runs the pipeline on a single frame pair, one idea per section, each tagged **Course** (Scene Geometry I / II) or **External**. Results are already saved in the file, so it can be read on GitHub without running anything. To run it: `pip install -r requirements.txt`, then `jupyter notebook archive/v1-v5/notebooks/01_step_by_step.ipynb`.
 
-`notebooks/02_course_vs_external.ipynb` compares the two chains (external + course vs course-only + project ideas) on one real pair and on synthetic sequences with known `H` and masks. Main findings: lines give the most accurate `H`; the course-only mask has few false positives but only keeps the parts that really move; the convex-hull prior and temporal voting do not generalise to the real (non-planar) video.
+`archive/v1-v5/notebooks/02_course_vs_external.ipynb` compares the two chains (external + course vs course-only + project ideas) on one real pair and on synthetic sequences with known `H` and masks. Main findings: lines give the most accurate `H`; the course-only mask has few false positives but only keeps the parts that really move; the convex-hull prior and temporal voting do not generalise to the real (non-planar) video.
 
-`notebooks/03_relief_fusion_objects.ipynb` adds v3 step by step. On scenes with relief (synthetic, known truth): course registration 0.26-0.33 px vs 1-7 px for LK+RANSAC; epipole within 1-2.6 deg (OpenCV fundamental matrix: 4.8-10 deg); static poles wrongly marked drop from 67-95 % (v2) to 2-8 %; mask IoU 0.60-0.84 vs 0.00-0.61 for v1. Limits: a motion along the epipolar lines is invisible with two frames; on the hallway video the relief compensation rarely activates (the off-plane structures are textureless lines), and object instances come from an external network.
+`archive/v1-v5/notebooks/03_relief_fusion_objects.ipynb` adds v3 step by step. On scenes with relief (synthetic, known truth): course registration 0.26-0.33 px vs 1-7 px for LK+RANSAC; epipole within 1-2.6 deg (OpenCV fundamental matrix: 4.8-10 deg); static poles wrongly marked drop from 67-95 % (v2) to 2-8 %; mask IoU 0.60-0.84 vs 0.00-0.61 for v1. Limits: a motion along the epipolar lines is invisible with two frames; on the hallway video the relief compensation rarely activates (the off-plane structures are textureless lines), and object instances come from an external network.
 
 Easy segment of `indoor_hallway_handheld_30s.mp4`: frames ~70 to ~110 (slow camera, one person moving). From frame ~112 the camera pans fast and the registration becomes fragile.
 
