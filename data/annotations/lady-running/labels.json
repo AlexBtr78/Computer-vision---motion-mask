@@ -1,0 +1,38 @@
+{
+ "12": [
+  {"label": "M", "what": "jogging person and what they hold", "davis": [1, 2]},
+  {"label": "A", "what": "person in green, walks slowly in the background", "box": [14, 51, 98, 207]},
+  {"label": "A", "what": "channel logo drawn on the video", "area": [536, 18, 614, 54]},
+  {"label": "A", "what": "other people, where they move slightly", "crowd": true}
+ ],
+ "21": [
+  {"label": "M", "what": "jogging person and what they hold", "davis": [1, 2]},
+  {"label": "A", "what": "person in green, walks slowly in the background", "box": [141, 37, 198, 206]},
+  {"label": "A", "what": "channel logo drawn on the video", "area": [536, 18, 614, 54]},
+  {"label": "A", "what": "other people, where they move slightly", "crowd": true}
+ ],
+ "30": [
+  {"label": "M", "what": "jogging person and what they hold", "davis": [1, 2]},
+  {"label": "A", "what": "person in green, walks slowly in the background", "box": [226, 18, 271, 200]},
+  {"label": "A", "what": "channel logo drawn on the video", "area": [536, 18, 614, 54]},
+  {"label": "A", "what": "other people, where they move slightly", "crowd": true}
+ ],
+ "40": [
+  {"label": "M", "what": "jogging person and what they hold", "davis": [1, 2]},
+  {"label": "A", "what": "person in green, walks slowly in the background", "box": [331, 58, 380, 137]},
+  {"label": "A", "what": "channel logo drawn on the video", "area": [536, 18, 614, 54]},
+  {"label": "A", "what": "other people, where they move slightly", "crowd": true}
+ ],
+ "49": [
+  {"label": "M", "what": "jogging person and what they hold", "davis": [1, 2]},
+  {"label": "A", "what": "person in green, walks slowly in the background", "box": [296, 40, 340, 95]},
+  {"label": "A", "what": "channel logo drawn on the video", "area": [536, 18, 614, 54]},
+  {"label": "A", "what": "other people, where they move slightly", "crowd": true}
+ ],
+ "58": [
+  {"label": "M", "what": "jogging person and what they hold", "davis": [1, 2]},
+  {"label": "A", "what": "person in green, walks slowly in the background", "box": [325, 35, 375, 94]},
+  {"label": "A", "what": "channel logo drawn on the video", "area": [536, 18, 614, 54]},
+  {"label": "A", "what": "other people, where they move slightly", "crowd": true}
+ ]
+}

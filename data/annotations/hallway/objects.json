@@ -1,0 +1,6 @@
+{
+ "100": [{"label": "M", "what": "door being opened", "box": [240, 0, 346, 346], "points": [[290, 60], [262, 110], [330, 290]]}],
+ "260": [{"label": "M", "what": "door being closed", "box": [230, 0, 358, 335], "points": [[300, 50], [270, 120], [290, 280]]}],
+ "780": [{"label": "A", "what": "plant, held by a hand but still on the floor", "box": [135, 92, 265, 360], "points": [[195, 180], [205, 335], [190, 130]]}],
+ "840": [{"label": "M", "what": "plant, lifted off the floor", "box": [93, 28, 256, 360], "points": [[170, 180], [170, 325], [160, 90]]}]
+}

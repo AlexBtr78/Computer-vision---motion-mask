@@ -5,7 +5,7 @@
     python scripts/eval_real.py --set dev               # or one clip: --set loading
     python scripts/eval_real.py --set test --final      # final score only, never to choose a setting
 
-Sets (data/annotations/sets.json): hallway (18 frames, settings were chosen on them), dev (free to
+Sets (data/annotations/sets.json): hallway (18 frames, settings of V1 to V5 were chosen on them), dev (free to
 use while improving a method), test (kept for the final score).
 
 Each annotated frame t is scored with the mask of the pair (t, t+step).  With --memory K,
@@ -78,7 +78,7 @@ class Frames:
         self.cap = cv2.VideoCapture(str(VIDEO)) if clip == "hallway" else None
         self.n = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT)) if self.cap else len(list((CLIPS / clip).glob("*.png")))
         if self.cap is None and not (CLIPS / clip).is_dir():
-            raise SystemExit(f"no frames for {clip}: run python scripts/fetch_clips.py")
+            raise SystemExit(f"no frames for {clip}: run python scripts/fetch_clips.py --set dev (or test)")
 
     def read(self, i):
         if self.cap is None:
