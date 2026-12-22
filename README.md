@@ -11,6 +11,7 @@ Status: **final**. Two complete solutions, measured on the same two ground truth
 | **Free approach** - no constraint (RAFT flow, MAGSAC++ epipolar geometry, Depth Anything V2, YOLO11m-seg + ByteTrack) | 0.88 | 1.9 % | `05_approche_libre.ipynb` |
 
 A variant of V4 without network takes its camera motion from a hand-written normalized 8-point algorithm (`--method 8point`, [`docs/rounds_8point.md`](docs/rounds_8point.md)): 1.7 % false positives instead of 3.9 % on the development clips at a similar IoU (0.47 / 0.42), without morphology or edge-closed regions.
+| **multi** - evidence over several frames, bodies filled by line segments, no network | 0.29 | 5.7 % | log in `docs/multiframe_log.md` |
 
 Earlier versions are kept for comparison: v1 (OpenCV Lucas-Kanade + RANSAC + Farneback, notebook 01), v2 (course chain + project ideas, notebook 02), v3 (relief, moving blocks, instances, notebook 03). Developed for the *Scene Geometry I & II* course; [`docs/course_vs_external.md`](docs/course_vs_external.md) says which parts come from the course and which from external sources.
 
@@ -77,6 +78,7 @@ V4 (final course-first version) and the free approach:
 ```bash
 python scripts/run_pipeline.py --method v4 --start 60 --end 330 --step 3 --memory 3
 python scripts/run_pipeline.py --method v4 --course --start 60 --end 330 --step 3   # no network
+python scripts/run_pipeline.py --method multi --start 60 --end 330 --step 3         # no network, whole bodies
 python scripts/run_pipeline.py --method free --start 60 --end 200 --step 3         # ~20 s per pair on CPU
 python scripts/eval_real.py --methods v1 v3 v4 v4-cours free                      # annotated frames
 ```
