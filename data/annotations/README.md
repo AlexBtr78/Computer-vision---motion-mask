@@ -9,11 +9,15 @@
 | `test` | `lady-running`, `lindy-hop`, `bike-packing`, `stroller`, `skate-park` (6 frames each) | final score only; no setting may be chosen on them |
 
 **Status.** The labels and outlines were prepared by Claude (an AI assistant). The author of the project checked
-`loading`, `dance-twirl`, `lab-coat` and the hallway persons and plant on 2026-12-22. `parkour`, `soapbox`, the hallway doors
-and the five test clips have not been commented on yet.
+`loading`, `dance-twirl`, `lab-coat` and the hallway persons and plant on 2026-12-22. `bike-packing` was accepted
+later that day. `parkour`, `soapbox` and the hallway doors have not been commented on, and the new labels of `lady-running`, `lindy-hop`
+and `skate-park` have not been checked yet.
 
 ## Changes
 
+* **2026-12-22, third version, test clips only** (no method had been run on them): nothing is ignored any more in `lady-running`,
+  `lindy-hop` and `skate-park`, at the author's request. Every person there is now moving or static. In `lady-running` frame 40 the
+  box of the walking person was on a seated person by mistake; it is corrected.
 * **2026-12-22, second version** (scores before and after are not comparable):
   * `hallway`: the plant counts as moving when it is lifted off the floor (frame 840), and is ignored when a hand holds it but it
     stays on the floor (frame 780). By the same rule the front door counts as moving while it is opened (frame 100) or closed
@@ -29,14 +33,16 @@ movements (a head, a hand, a held object that stays in place) are ignored, neith
 
 * An object carried, ridden or pushed by a moving person counts as moving (box, cart, bicycle, stroller).
 * Cast shadows and reflections count as static.
-* Spectators count as static, except the parts that move visibly, which are ignored. Those parts are found automatically in
-  `dance-twirl`, `lady-running` and `skate-park` (`crowd_motion` in `make_gt_clips.py`). In `lady-running` this ignores most of the seated
-  people, because parallax cannot be told apart from small movements there.
+* Spectators count as static, except the parts that move visibly, which are ignored in `dance-twirl`, where they are
+  found automatically (`crowd_motion` in `make_gt_clips.py`).
+* `lady-running`, `lindy-hop`, `skate-park`: nothing is ignored. A person who walks, skates or dances is moving as a whole. A person who
+  stays in place, seated or standing, is static as a whole, even if a hand or the head moves. As a guide, a shift of about 2 pixels
+  (frame 854 pixels wide) at t-6 or t+6 counted as moving, unless it came from parallax or from someone passing in front.
 * `lab-coat`: nothing is labelled moving, so it has no IoU. It measures the false positives on people who stand still while
   the camera approaches. One person, whose hands move a little, is ignored.
-* `lindy-hop`: background dancers without a DAVIS mask are ignored.
 * `bike-packing`: what is seen through the wheels and the frame is ignored; so is the bicycle in frame 32, where it stays still.
-* `lady-running`: the channel logo is ignored.
+* `lady-running`: the channel logo counts as static, although it is drawn on the video and does not follow the scene. A method may
+  mark it as moving.
 
 ## Source and licence
 
@@ -58,8 +64,8 @@ Same values as `hallway/README.md` (0 static, 1 moving, 2 ambiguous, 3 ignored b
    motion and size of the people; no method had been run on them.
 2. For each frame t, frames t-6 and t+6 were aligned on t and compared by eye. Each object got M (moving), A (ambiguous, ignored)
    or S (static) in `<clip>/labels.json`.
-3. `dev`: SAM 2.1-B draws the outline from a box and points (`make_gt_clips.py`). `test`: the moving objects use the masks drawn by the DAVIS
-   annotators; SAM 2.1-B is only used for ignored people. Each outline was then looked at.
+3. `dev`: SAM 2.1-B draws the outline from a box and points (`make_gt_clips.py`). `test`: the main moving objects use the masks drawn by the DAVIS
+   annotators; SAM 2.1-B draws the moving people in the background that DAVIS left out, and the ignored bicycle. Each outline was then looked at.
 
 The outlines of `dev` come from a segmentation network, so methods that also use one are favoured on the boundary. On the scored
 pixels they agree with the DAVIS masks at a mean IoU of 0.99 on `loading`, 0.96 on `dance-twirl`, 0.99 on `parkour` and 0.99 on `soapbox`.
