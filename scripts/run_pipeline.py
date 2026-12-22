@@ -9,6 +9,7 @@ Methods (--method):
                + permissive edge cells + object instances (segmentation network, optional)
                options: --flow (add Farneback evidence), --no-instances, --no-relief,
                         --memory K (moving objects stay moving for K pairs)
+    multi      evidence over several frames, bodies filled, no network (use --step 3)
     v4         final course-first version (notebook 04): v3 + rigid lines, fallback epipole,
                registration guard, movable classes; --course for the network-free preset
     free       the free approach (notebook 05): RAFT + MAGSAC++ + Depth Anything V2 +
@@ -45,6 +46,9 @@ from motion_mask.flow import homography_flow  # noqa: E402
 from motion_mask.mask_course import MaskParams, seeds_from_difference  # noqa: E402
 from motion_mask.pipeline_course import register_pair, sequence_masks  # noqa: E402
 from motion_mask.pipeline_v3 import V3Params, process_pair_v3, track_memory  # noqa: E402
+from motion_mask.multiframe import MultiParams  # noqa: E402
+from motion_mask.pipeline_multi import stream_masks  # noqa: E402
+from motion_mask.registration import Registration  # noqa: E402
 from motion_mask.pipeline_v4 import preset as v4_preset, process_pair_v4  # noqa: E402
 
 
@@ -205,6 +209,33 @@ def run_v3(a, frames, wr):
                  "" if r.epipole is None else " ".join(f"{v:.4f}" for v in r.epipole.e))
 
 
+def run_multi(a, frames, wr):
+    """Evidence over several frames, bodies filled, no network (the mask lags 4 steps behind)."""
+    kept = {}
+
+    def grays():
+        for i, f in enumerate(frames):
+            kept[i] = f
+            yield f[2]
+    p = MultiParams(fill=a.fill)
+    for i, r, reg in stream_masks(grays(), p):
+        idx, small, gray = kept.pop(i)
+        reg = reg or Registration(np.eye(3), "identity", 0, 0, float("nan"), False)
+        flow_h, _ = homography_flow(reg.H, gray.shape)
+        ev = np.repeat(np.repeat(r.evidence, p.block, 0), p.block, 1)
+        ev_img, gr_img = small.copy(), small.copy()
+        ev_img[:ev.shape[0], :ev.shape[1]][ev] = (0, 220, 220)
+        for k, g in enumerate(r.groups):
+            col = [(0, 0, 255), (0, 200, 0), (255, 128, 0), (255, 0, 255)][k % 4]
+            for x, y in g.astype(int):
+                gr_img[y - 1:y + 2, x - 1:x + 2] = col
+        panels = (label(draw_arrows(small, flow_h, scale=1.5), f"frame {idx}: camera flow from H"),
+                  label(ev_img, f"evidence, offsets {r.used}"),
+                  label(gr_img, f"{len(r.groups)} groups"),
+                  label(overlay_mask(small, r.mask), f"mask ({a.fill})"))
+        wr.write(idx, r.mask, panels, reg, len(r.groups))
+
+
 def run_free(a, frames, wr):
     """Free approach: frames are read on demand (the pair gap is adaptive)."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -248,7 +279,7 @@ def main() -> None:
     ap.add_argument("--end", type=int, default=-1, help="last frame index (inclusive), -1 = end")
     ap.add_argument("--step", type=int, default=1, help="frame gap between the two frames of a pair")
     ap.add_argument("--width", type=int, default=640, help="working width (px); the mask is upsampled back")
-    ap.add_argument("--method", choices=["baseline", "course", "v3", "v4", "free"], default="baseline")
+    ap.add_argument("--method", choices=["baseline", "course", "v3", "v4", "multi", "free"], default="baseline")
     ap.add_argument("--save-pngs", action="store_true", help="also write lossless PNG masks")
     g = ap.add_argument_group("baseline (v1)")
     g.add_argument("--matcher", choices=["lk", "sift", "orb"], default="lk",
@@ -267,6 +298,9 @@ def main() -> None:
     g.add_argument("--course", action="store_true", help="v4: network-free preset (v4-cours)")
     g.add_argument("--memory", type=int, default=0, metavar="K",
                    help="a moving object stays moving for K pairs (temporal persistence)")
+    g = ap.add_argument_group("multi (several frames, no network)")
+    g.add_argument("--fill", choices=["rays", "outline", "ellipse", "none"], default="rays",
+                   help="how a body is filled from its evidence")
     a = ap.parse_args()
 
     cap = cv2.VideoCapture(a.video)
@@ -280,10 +314,10 @@ def main() -> None:
     small = (int(round(W * scale)), int(round(H * scale)))
 
     out_dir = Path(a.out) / (Path(a.video).stem + ("" if a.method == "baseline" else "_" + a.method))
-    extra = {"baseline": "resid_median_px", "course": "diff_median", "v3": "epipole", "v4": "epipole", "free": "ego_model"}[a.method]
+    extra = {"baseline": "resid_median_px", "course": "diff_median", "v3": "epipole", "v4": "epipole", "multi": "n_groups", "free": "ego_model"}[a.method]
     wr = Writer(out_dir, fps / a.step, (W, H), small, a.save_pngs, extra)
     frames = read_frames(cap, a.start, end, 1 if a.method == "free" else a.step, small)
-    {"baseline": run_baseline, "course": run_course, "v3": run_v3, "v4": run_v3, "free": run_free}[a.method](a, frames, wr)
+    {"baseline": run_baseline, "course": run_course, "v3": run_v3, "v4": run_v3, "multi": run_multi, "free": run_free}[a.method](a, frames, wr)
     wr.close()
 
 

@@ -12,14 +12,19 @@ Input of this stage (kept simple so that any registration can be plugged in):
             that a body has just left, or is about to cover, differs from one side only: with
             the smaller of the two differences (-k, +k) these ghosts disappear.
 4. GROUP    blocks closer than a distance limit belong to the same body.
-5. FILL     outline of each group with lines only (course): the line l~ = x~1 x x~2 is a side
-            if every other point of the group has the same sign of l~ . x~; a pixel is inside
-            if it is on the inner side of every line.
+5. FILL     two ways, `fill`:
+            'rays'     a block is inside if, walking along 8 lines from it, evidence of its group is
+                       met in at least 5 directions.  Default: follows the hollows of a body, so it
+                       marks about half as many static pixels as the outline.
+            'outline'  strictly course: the line l~ = x~1 x x~2 is a side of the outline if every
+                       other point of the group has the same sign of l~ . x~; a pixel is inside if
+                       it is on the inner side of every line.
 
-Status: 1 and 5 are course tools.  2 (image difference) and the block averages of 2-3 are the
-project's own ideas; 4 is a plain Euclidean distance rule.  No morphology, no connected
-components, no edge detector, no RANSAC, no optical flow, no network.  Each borderline step is
-one function, so it can be replaced.
+Status: 1 and the outline are course tools; `straight_evidence` uses the Hough transform (course).
+2 (image difference), the block averages, 3 and 'rays' are the project's own ideas; 4 is a plain
+Euclidean distance rule.  No morphology, no connected components, no edge detector, no RANSAC, no
+optical flow, no network.  Each borderline step is one function, so it can be replaced.
+Settings were chosen on synthetic scenes (evaluation.make_body_scene): scripts/bench_bodies.py.
 """
 from __future__ import annotations
 
@@ -31,21 +36,31 @@ import numpy as np
 
 @dataclass
 class MultiParams:
-    offsets: tuple = (1, 2, 3)     # pairs k: frames t-k and t+k are compared with t (in steps)
+    offsets: tuple = (1, 2, 4)     # pairs k: frames t-k and t+k are compared with t (in steps)
+    min_aligned: float = 0.5       # a frame is used only if this share of the textured blocks is aligned with t
     combine: str = "min"           # 'min' both sides must differ | 'mean' | 'max' (keeps ghosts)
     radius: int = 1                # shift tolerance (px) at k = 1 ...
-    radius_max: int = 2            # ... growing by 1 px per step up to this
-    block: int = 8                 # evidence cell (px)
+    radius_max: int = 3            # ... growing by 1 px per step up to this
+    block: int = 4                 # evidence cell (px)
     light: bool = True             # remove a smooth change of light (2nd-order polynomial in x, y)
     one_side: bool = False         # judge blocks that leave the image on one side (False: leave them out)
-    line_max_width: float = 16.0   # drop straight evidence thinner than this (px): borders of static relief
+    line_max_width: float = 12.0   # drop straight evidence thinner than this (px): borders of static relief
     line_min_len: float = 120.0    #   ... and longer than this (px).  0 px = off
     min_tau: float = 7.0           # block difference (grey levels) never accepted below this
     k_mad: float = 4.0             # threshold = median + k_mad * 1.4826 * MAD of the block differences
     min_votes: int = 1             # number of offsets that must agree
-    group_px: float = 40.0         # two blocks closer than this belong to the same body
-    group_min_blocks: int = 8      # smaller groups are noise
-    fill: str = "outline"          # 'none' | 'outline' | 'ellipse'
+    memory: int = 0                # also use the evidence of the frames t-memory ... t+memory (in steps),
+                                   #   brought onto frame t with the same products of homographies
+    memory_votes: int = 2          #   blocks marked in at least this many of these frames are added
+    group_px: float = 45.0         # two blocks closer than this belong to the same body
+    group_min_blocks: int = 25     # smaller groups are noise
+    fill: str = "rays"             # 'none' | 'outline' | 'ellipse' | 'rays'
+    rays: int = 5                  # 'rays': a block is inside if evidence of its group is met in at least
+    ray_border: str = "none"       #   leaving the image counts as evidence: 'none' | 'bottom' | 'all'
+    ray_px: float = 100.0          #   this many of the 8 directions around it, within this distance
+    carve: float = 0.0             # > 0: inside the outline, a block closer to a surely static block than
+                                   #   carve x its distance to a moving block is given back to the background
+    static_ratio: float = 0.5      # surely static: textured and every difference below this x threshold
     max_area: float = 0.75         # an outline larger than this share of the image is not filled
 
 
@@ -134,18 +149,26 @@ def aligned_difference(gray_t, gray_k, M, radius: int, block: int, light: bool =
 
 # ---------------------------------------------------------------------------- 3. combine
 def gather_evidence(grays, Hs, oks, t: int, p: MultiParams):
-    """Votes per block: number of offsets k for which frame t differs from its neighbours."""
+    """Votes per block: number of offsets k for which frame t differs from its neighbours; and the
+    largest difference relative to its threshold (small = aligned with the static scene)."""
     A = grays[t]
     gh, gw = A.shape[0] // p.block, A.shape[1] // p.block
     votes = np.zeros((gh, gw), int)
+    worst = np.zeros((gh, gw), np.float32)          # largest difference / threshold over the offsets
+    seen = np.zeros((gh, gw), int)
     used = []
     M = compose(Hs, oks, t, max(p.offsets))
+    tex = textured_blocks(A, p.block)
     for k in p.offsets:
         r = min(p.radius + k - 1, p.radius_max)
         sides = [aligned_difference(A, grays[t + s], M[s], r, p.block, p.light)
                  for s in (k, -k) if s in M and 0 <= t + s < len(grays)]
         if not sides:
             continue
+        if p.min_aligned > 0:
+            sides = [(d, v) for d, v in sides if (v & tex).any() and (d[v & tex] < p.min_tau).mean() >= p.min_aligned]
+            if not sides:
+                continue
         used.append(k)
         D = np.stack([d for d, _ in sides])
         V = np.stack([v for _, v in sides])
@@ -163,27 +186,53 @@ def gather_evidence(grays, Hs, oks, t: int, p: MultiParams):
         med = np.median(E[ok])
         tau = max(p.min_tau, med + p.k_mad * 1.4826 * np.median(np.abs(E[ok] - med)))
         votes += (E > tau) & ok
-    return votes, used
+        # surely static needs both sides aligned: largest of the two differences
+        worst = np.maximum(worst, np.where(V, D, 0).max(0) / tau)
+        seen += ok
+    return votes, used, np.where(seen > 0, worst, np.inf)
+
+
+def neighbour_evidence(grays, Hs, oks, t: int, p: MultiParams) -> np.ndarray:
+    """Number of neighbouring frames whose evidence lands on each block of frame t.  (In a video the
+    evidence of each frame is computed once; here it is recomputed to keep one entry point.)"""
+    b = p.block
+    gh, gw = grays[t].shape[0] // b, grays[t].shape[1] // b
+    M = compose(Hs, oks, t, p.memory)
+    ys, xs = np.mgrid[0:gh, 0:gw] * b + (b - 1) / 2
+    X = np.stack([xs.ravel(), ys.ravel(), np.ones(gh * gw)], 1)
+    n = np.zeros(gh * gw, int)
+    for j, Mj in M.items():
+        if j == 0 or not 0 <= t + j < len(grays):
+            continue
+        votes, used, _ = gather_evidence(grays, Hs, oks, t + j, p)
+        q = X @ Mj.T
+        q = np.floor(q[:, :2] / q[:, 2:3] / b).astype(int)
+        ok = (q[:, 0] >= 0) & (q[:, 0] < gw) & (q[:, 1] >= 0) & (q[:, 1] < gh)
+        n[ok] += votes[q[ok, 1], q[ok, 0]] >= min(p.min_votes, max(len(used), 1))
+    return n.reshape(gh, gw)
 
 
 # ---------------------------------------------------------------------------- 4. group
 def group_points(X: np.ndarray, dist: float, min_points: int) -> list:
-    """Points linked by steps shorter than `dist` form one group."""
+    """Points linked by steps shorter than `dist` form one group.  For speed, the distances are
+    measured between small cells (dist / 5) that contain the points."""
     if len(X) == 0:
         return []
-    near = ((X[:, None] - X[None]) ** 2).sum(2) < dist ** 2
-    todo = np.ones(len(X), bool)
+    cell, idx = np.unique(np.floor(X / (dist / 5)).astype(int), axis=0, return_inverse=True)
+    idx = idx.ravel()
+    near = ((cell[:, None] - cell[None]) ** 2).sum(2) < 25
+    todo = np.ones(len(cell), bool)
     out = []
     while todo.any():
-        g = np.zeros(len(X), bool)
+        g = np.zeros(len(cell), bool)
         new = g.copy()
         new[np.argmax(todo)] = True
         while new.any():
             g |= new
             new = near[new].any(0) & ~g
         todo &= ~g
-        if g.sum() >= min_points:
-            out.append(X[g])
+        if g[idx].sum() >= min_points:
+            out.append(X[g[idx]])
     return out
 
 
@@ -297,6 +346,54 @@ def fill_ellipse(P: np.ndarray, shape, half: float = 0.0):
     return a * u * u + b * u * v + c * v * v + d * u + e * v + f <= 0
 
 
+def nearest_distance(points: np.ndarray) -> np.ndarray:
+    """Distance (in blocks) from every block to the nearest True block."""
+    ys, xs = np.nonzero(points)
+    gy, gx = np.mgrid[0:points.shape[0], 0:points.shape[1]]
+    d2 = (gy.reshape(-1, 1) - ys) ** 2 + (gx.reshape(-1, 1) - xs) ** 2
+    return np.sqrt(d2.min(1)).reshape(points.shape)
+
+
+def textured_blocks(gray, block: int = 8, share: float = 0.35) -> np.ndarray:
+    """The blocks with the strongest grey-level steps: a plain wall is aligned by any H."""
+    g = gray.astype(np.float32)
+    s = np.zeros_like(g)
+    s[:, 1:-1] += np.abs(g[:, 2:] - g[:, :-2])
+    s[1:-1] += np.abs(g[2:] - g[:-2])
+    gh, gw = g.shape[0] // block, g.shape[1] // block
+    s = cv2.resize(s[:gh * block, :gw * block], (gw, gh), interpolation=cv2.INTER_AREA)
+    return s >= max(np.quantile(s, 1 - share), 4.0)
+
+
+def fill_rays(own: np.ndarray, reach: int, need: int, border: str = "none") -> np.ndarray:
+    """Blocks surrounded by the evidence `own`: walking along 8 lines from the block, evidence is met
+    within `reach` blocks in at least `need` directions.  Follows hollows that the convex outline fills."""
+    gh, gw = own.shape
+    n = np.zeros((gh, gw), int)
+    for dy, dx in ((0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)):
+        far = max(1, int(round(reach / np.hypot(dy, dx))))
+        left = np.where(own, far, 0)                 # steps still allowed when coming from evidence
+        for _ in range(far):
+            moved = np.zeros_like(left)
+            y0, y1, x0, x1 = max(dy, 0), gh + min(dy, 0), max(dx, 0), gw + min(dx, 0)
+            moved[y0:y1, x0:x1] = left[y0 - dy:y1 - dy, x0 - dx:x1 - dx] - 1
+            new = np.maximum(left, moved)
+            if (new == left).all():
+                break
+            left = new
+        hit = left > 0
+        if border != "none":
+            ys, xs = np.mgrid[0:gh, 0:gw]                # evidence comes from (-dy, -dx)
+            out_y = ys if dy > 0 else (gh - 1 - ys if dy < 0 else 10 ** 6)
+            out_x = xs if dx > 0 else (gw - 1 - xs if dx < 0 else 10 ** 6)
+            if border == "bottom":
+                hit |= (dy < 0) & (out_y < far) & (out_y <= out_x)
+            else:
+                hit |= np.minimum(out_y, out_x) < far
+        n += hit
+    return own | (n >= need)
+
+
 def _blocks_to_mask(blocks: np.ndarray, block: int, shape) -> np.ndarray:
     m = np.zeros(shape, bool)
     up = np.repeat(np.repeat(blocks, block, 0), block, 1)
@@ -311,11 +408,13 @@ def body_mask(grays, Hs, oks, t: int, p: MultiParams | None = None,
     (for example the moving blocks of one pair)."""
     p = p or MultiParams()
     shape = grays[t].shape
-    votes, used = gather_evidence(grays, Hs, oks, t, p)
+    votes, used, worst = gather_evidence(grays, Hs, oks, t, p)
     gh, gw = votes.shape
     share = lambda m: cv2.resize(m[:gh * p.block, :gw * p.block].astype(np.float32), (gw, gh),
                                  interpolation=cv2.INTER_AREA)
     ev = votes >= min(p.min_votes, max(len(used), 1))
+    if p.memory > 0:
+        ev |= neighbour_evidence(grays, Hs, oks, t, p) + ev >= p.memory_votes
     if extra is not None:
         ev |= share(extra) > 0.5
     if static is not None:
@@ -324,6 +423,11 @@ def body_mask(grays, Hs, oks, t: int, p: MultiParams | None = None,
         ev &= ~straight_evidence(ev, p.block, p.line_max_width, p.line_min_len)
     ys, xs = np.nonzero(ev)
     X = np.stack([xs, ys], 1) * p.block + (p.block - 1) / 2
+    keep = None
+    if p.carve > 0 and ev.any():
+        still = (worst < p.static_ratio) & textured_blocks(grays[t], p.block)
+        if still.any():
+            keep = _blocks_to_mask(nearest_distance(ev) <= p.carve * nearest_distance(still), p.block, shape)
     groups = group_points(X, p.group_px, p.group_min_blocks)
     out = np.zeros(shape, bool)
     outlines = []
@@ -333,11 +437,14 @@ def body_mask(grays, Hs, oks, t: int, p: MultiParams | None = None,
         out |= _blocks_to_mask(own, p.block, shape)
         if p.fill == "none":
             continue
+        if p.fill == "rays":
+            out |= _blocks_to_mask(fill_rays(own, int(p.ray_px / p.block), p.rays, p.ray_border), p.block, shape)
+            continue
         inside, L = fill_outline(g, shape, p.block / 2)
         if p.fill == "ellipse":
             e = fill_ellipse(g, shape, p.block / 2)
             inside = inside if e is None else e
         if inside.mean() <= p.max_area:
-            out |= inside
+            out |= inside if keep is None else inside & keep
             outlines.append(L)
     return MultiResult(out.astype(np.uint8) * 255, ev, votes, groups, outlines, used)

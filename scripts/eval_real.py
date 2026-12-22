@@ -23,10 +23,13 @@ sys.path.insert(0, str(ROOT / "src"))
 from motion_mask import Params, process_pair  # noqa: E402
 from motion_mask.evaluation import load_real_gt, real_scores  # noqa: E402
 from motion_mask.pipeline_course import process_pair_course  # noqa: E402
+from motion_mask.multiframe import MultiParams  # noqa: E402
+from motion_mask.pipeline_multi import mask_at  # noqa: E402
 from motion_mask.pipeline_v3 import V3Params, process_pair_v3, track_memory  # noqa: E402
 from motion_mask.pipeline_v4 import preset, process_pair_v4  # noqa: E402
 
 VIDEO = ROOT / "data/raw/indoor_hallway_handheld_30s.mp4"
+N_FRAMES = 900
 _FREE = {}
 
 
@@ -65,6 +68,11 @@ def masks_for(method, frames, t, step, memory, params=None):
         return process_pair(frames(t)[1], frames(t + step)[1], Params()).mask
     if method == "v2":
         return process_pair_course(frames(t)[1], frames(t + step)[1]).mask
+    if method.startswith("multi"):
+        p = params or MultiParams(fill="outline" if method == "multi-outline" else "rays")
+        k = max(p.offsets) + p.memory
+        starts = [t + i * step for i in range(-k, k + 1) if 0 <= t + i * step < N_FRAMES]
+        return mask_at([frames(i)[1] for i in starts], starts.index(t), p).mask
     if method.startswith("free"):
         seg_ = free_segmenter(params)
         seg_.reset()
@@ -113,7 +121,7 @@ def summarize(rows):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--methods", nargs="+", default=["v1", "v2", "v3", "v4", "v4-cours"],
-                    help="v1 v2 v3 v4 v4-cours free")
+                    help="v1 v2 v3 v4 v4-cours multi multi-outline free")
     ap.add_argument("--step", type=int, default=3)
     ap.add_argument("--memory", type=int, default=3)
     a = ap.parse_args()
