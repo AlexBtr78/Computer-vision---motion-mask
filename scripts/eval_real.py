@@ -110,7 +110,7 @@ def masks_for(method, frames, t, step, memory, params=None, cache=True):
     if method == "v2":
         return process_pair_course(frames(t)[1], frames(t + step)[1]).mask
     if method.startswith("multi"):
-        p = params or MultiParams(fill="outline" if method == "multi-outline" else "rays")
+        p = params or (MultiParams(fill="outline", support=0) if method == "multi-outline" else MultiParams())
         k = max(p.offsets) + p.memory
         starts = [t + i * step for i in range(-k, k + 1) if 0 <= t + i * step < frames.n]
         grays = [frames(i)[1] for i in starts]

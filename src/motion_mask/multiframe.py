@@ -11,20 +11,22 @@ Input of this stage (kept simple so that any registration can be plugged in):
 3. COMBINE  A block of a moving body differs from the past AND from the future.  Background
             that a body has just left, or is about to cover, differs from one side only: with
             the smaller of the two differences (-k, +k) these ghosts disappear.
-4. GROUP    blocks closer than a distance limit belong to the same body.
-5. FILL     two ways, `fill`:
-            'rays'     a block is inside if, walking along 8 lines from it, evidence of its group is
-                       met in at least 5 directions.  Default: follows the hollows of a body, so it
-                       marks about half as many static pixels as the outline.
-            'outline'  strictly course: the line l~ = x~1 x x~2 is a side of the outline if every
-                       other point of the group has the same sign of l~ . x~; a pixel is inside if
-                       it is on the inner side of every line.
+4. SUPPORT  a moving block counts only if at least 10 others lie close to it (distance between
+            points).  No step decides which blocks form one person.
+5. FILL     by finite segments r = (1 - lambda) p + lambda q, 0 <= lambda <= 1 (course): a block is
+            inside a body if it lies between two moving blocks at most 160 px apart, along at least
+            3 of 4 directions.
 
-Status: 1 and the outline are course tools; `straight_evidence` uses the Hough transform (course).
-2 (image difference), the block averages, 3 and 'rays' are the project's own ideas; 4 is a plain
-Euclidean distance rule.  No morphology, no connected components, no edge detector, no RANSAC, no
-optical flow, no network.  Each borderline step is one function, so it can be replaced.
-Settings were chosen on synthetic scenes (evaluation.make_body_scene): scripts/bench_bodies.py.
+Alternatives kept for comparison (`fill`, with support = 0 and groups by a distance limit):
+'outline' (convex outline from the course's lines l~ = x~1 x x~2 and the sign of l~ . x~), 'parts',
+'ellipse' (course conic), 'rays' (own idea, not course), 'none'.
+
+Status: 1, 5 and `straight_evidence` (Hough) are built from course formulas.  2 is the course's
+"measure residual errors" applied to grey levels.  3 and 4 are the project's own rules, written with
+distances and homography products only; no slide asks for them.  No morphology, no connected
+components, no edge detector, no optical flow, no network.
+Settings: chosen on synthetic scenes (scripts/bench_bodies.py) and on the development videos
+(hallway, loading, dance-twirl).  History of the choices: docs/multiframe_log.md.
 """
 from __future__ import annotations
 
@@ -53,8 +55,13 @@ class MultiParams:
                                    #   brought onto frame t with the same products of homographies
     memory_votes: int = 2          #   blocks marked in at least this many of these frames are added
     group_px: float = 45.0         # two blocks closer than this belong to the same body
+    support: int = 10              # > 0: no groups; a moving block counts if at least this many others lie
+                                   #   within group_px / 2 of it (distance between points, course)
     group_min_blocks: int = 25     # smaller groups are noise
-    fill: str = "rays"             # 'none' | 'outline' | 'ellipse' | 'rays'
+    fill: str = "segments"         # 'none' | 'outline' | 'parts' | 'segments' | 'ellipse' | 'rays'
+    part_px: float = 60.0          # 'parts': one outline per horizontal strip of this height, not per body
+    segment_px: float = 160.0      # 'segments': two moving blocks closer than this are joined by a segment ...
+    segment_dirs: int = 3          #   and a block is inside if segments cross it in this many of 4 directions
     rays: int = 5                  # 'rays': a block is inside if evidence of its group is met in at least
     ray_border: str = "none"       #   leaving the image counts as evidence: 'none' | 'bottom' | 'all'
     ray_px: float = 100.0          #   this many of the 8 directions around it, within this distance
@@ -346,6 +353,21 @@ def fill_ellipse(P: np.ndarray, shape, half: float = 0.0):
     return a * u * u + b * u * v + c * v * v + d * u + e * v + f <= 0
 
 
+def supported(ev: np.ndarray, radius: float, need: int) -> np.ndarray:
+    """Moving blocks with at least `need` other moving blocks within `radius` blocks."""
+    r = int(radius)
+    n = np.zeros(ev.shape, int)
+    big = np.pad(ev.astype(int), r)
+    gh, gw = ev.shape
+    # number of points on each row of the disc, from running sums along the rows
+    S = np.cumsum(np.pad(big, ((0, 0), (1, 0))), axis=1)
+    for dy in range(-r, r + 1):
+        w = int(np.sqrt(radius ** 2 - dy ** 2))
+        rows = S[r + dy:r + dy + gh]
+        n += rows[:, r + w + 1:r + w + 1 + gw] - rows[:, r - w:r - w + gw]
+    return ev & (n - 1 >= need)
+
+
 def nearest_distance(points: np.ndarray) -> np.ndarray:
     """Distance (in blocks) from every block to the nearest True block."""
     ys, xs = np.nonzero(points)
@@ -363,6 +385,46 @@ def textured_blocks(gray, block: int = 8, share: float = 0.35) -> np.ndarray:
     gh, gw = g.shape[0] // block, g.shape[1] // block
     s = cv2.resize(s[:gh * block, :gw * block], (gw, gh), interpolation=cv2.INTER_AREA)
     return s >= max(np.quantile(s, 1 - share), 4.0)
+
+
+def fill_segments(own: np.ndarray, reach: float, need: int) -> np.ndarray:
+    """Blocks on finite segments r = (1 - lambda) p + lambda q, 0 <= lambda <= 1 (course) whose two ends
+    p, q are moving blocks of the same body, at most `reach` blocks apart.  Segments are taken
+    along 4 directions (0, 45, 90, 135 deg); a block is inside if `need` of them cross it."""
+    gh, gw = own.shape
+    n = np.zeros((gh, gw), int)
+    for dy, dx in ((0, 1), (1, 0), (1, 1), (1, -1)):
+        length = np.hypot(dy, dx)
+        far = max(1, int(reach / length))
+        total = np.zeros((gh, gw))
+        for s in (1, -1):                            # distance to the nearest end on each side
+            sy, sx = s * dy, s * dx
+            d = np.where(own, 0.0, np.inf)
+            y0, y1, x0, x1 = max(sy, 0), gh + min(sy, 0), max(sx, 0), gw + min(sx, 0)
+            for _ in range(far):
+                moved = d[y0 - sy:y1 - sy, x0 - sx:x1 - sx] + length
+                new = np.minimum(d[y0:y1, x0:x1], moved)
+                if np.array_equal(new, d[y0:y1, x0:x1]):
+                    break
+                d[y0:y1, x0:x1] = new
+            total += d
+        n += total <= reach
+    return own | (n >= need)
+
+
+def fill_parts(P: np.ndarray, shape, half: float, height: float) -> np.ndarray:
+    """Outline (course lines) of each horizontal strip of the body; strips overlap by half."""
+    out = np.zeros(shape, bool)
+    y = P[:, 1].min()
+    while True:
+        part = P[(P[:, 1] >= y) & (P[:, 1] < y + height)]
+        if len(part) >= 3:
+            y0, y1 = int(max(part[:, 1].min() - half, 0)), int(part[:, 1].max() + half) + 2
+            inside, _ = fill_outline(part - [0, y0], (min(y1, shape[0]) - y0, shape[1]), half)
+            out[y0:y0 + inside.shape[0]] |= inside
+        if y + height > P[:, 1].max():
+            return out
+        y += height / 2
 
 
 def fill_rays(own: np.ndarray, reach: int, need: int, border: str = "none") -> np.ndarray:
@@ -428,6 +490,12 @@ def body_mask(grays, Hs, oks, t: int, p: MultiParams | None = None,
         still = (worst < p.static_ratio) & textured_blocks(grays[t], p.block)
         if still.any():
             keep = _blocks_to_mask(nearest_distance(ev) <= p.carve * nearest_distance(still), p.block, shape)
+    if p.support > 0:
+        own = supported(ev, p.group_px / 2 / p.block, p.support)
+        ys, xs = np.nonzero(own)
+        inside = fill_segments(own, p.segment_px / p.block, p.segment_dirs) if p.fill == "segments" else own
+        return MultiResult(_blocks_to_mask(inside, p.block, shape).astype(np.uint8) * 255, ev, votes,
+                           [np.stack([xs, ys], 1) * p.block + (p.block - 1) / 2] if len(xs) else [], [], used)
     groups = group_points(X, p.group_px, p.group_min_blocks)
     out = np.zeros(shape, bool)
     outlines = []
@@ -439,6 +507,12 @@ def body_mask(grays, Hs, oks, t: int, p: MultiParams | None = None,
             continue
         if p.fill == "rays":
             out |= _blocks_to_mask(fill_rays(own, int(p.ray_px / p.block), p.rays, p.ray_border), p.block, shape)
+            continue
+        if p.fill == "segments":
+            out |= _blocks_to_mask(fill_segments(own, p.segment_px / p.block, p.segment_dirs), p.block, shape)
+            continue
+        if p.fill == "parts":
+            out |= fill_parts(g, shape, p.block / 2, p.part_px)
             continue
         inside, L = fill_outline(g, shape, p.block / 2)
         if p.fill == "ellipse":

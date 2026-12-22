@@ -3,7 +3,7 @@
 
     python scripts/bench_bodies.py [--seeds 0 1 2 3]
 
-Settings were chosen on seeds 0-3 and checked on seeds 4-7.  IoU: scenes with a moving body;
+Settings were compared on seeds 0-3; seeds 4-7 are a check.  IoU: scenes with a moving body;
 false positives: share of the static pixels wrongly marked, all scenes (in two of them nobody moves).
 """
 from __future__ import annotations
@@ -33,18 +33,20 @@ SCENES = [
     B("nobody moves", moving=False), B("nobody moves, camera does", moving=False, cam_t=(.03, 0, 0)),
 ]
 P = MultiParams()
+G = replace(P, support=0)                          # groups by a distance limit, needed by the outlines
 VARIANTS = {
     "one offset, no filling": replace(P, offsets=(1,), fill="none"),
     "+ several offsets": replace(P, fill="none"),
-    "+ filling (rays) = default": P,
-    "filling by outline (course)": replace(P, fill="outline"),
-    "filling by ellipse (course)": replace(P, fill="ellipse"),
+    "+ filling by segments = default": P,
     "one offset, filling": replace(P, offsets=(1,)),
+    "groups, filling by segments": G,
+    "groups, outline": replace(G, fill="outline"),
+    "groups, outline per 60 px strip": replace(G, fill="parts"),
+    "groups, ellipse": replace(G, fill="ellipse"),
+    "groups, rays (not course)": replace(G, fill="rays"),
     "ghosts kept (max of the two sides)": replace(P, combine="max"),
-    "8 px blocks": replace(P, block=8, group_min_blocks=8),
     "no straight-line removal": replace(P, line_max_width=0),
     "no light correction": replace(P, light=False),
-    "carving": replace(P, fill="outline", carve=1.5, static_ratio=0.3),
 }
 
 

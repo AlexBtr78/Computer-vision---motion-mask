@@ -220,7 +220,7 @@ def run_multi(a, frames, wr):
         for i, f in enumerate(frames):
             kept[i] = f
             yield f[2]
-    p = MultiParams(fill=a.fill)
+    p = MultiParams(fill=a.fill) if a.fill in ("segments", "none") else MultiParams(fill=a.fill, support=0)
     for i, r, reg in stream_masks(grays(), p):
         idx, small, gray = kept.pop(i)
         reg = reg or Registration(np.eye(3), "identity", 0, 0, float("nan"), False)
@@ -332,7 +332,7 @@ def main() -> None:
     g.add_argument("--memory", type=int, default=0, metavar="K",
                    help="a moving object stays moving for K pairs (temporal persistence)")
     g = ap.add_argument_group("multi (several frames, no network)")
-    g.add_argument("--fill", choices=["rays", "outline", "ellipse", "none"], default="rays",
+    g.add_argument("--fill", choices=["segments", "outline", "parts", "ellipse", "rays", "none"], default="segments",
                    help="how a body is filled from its evidence")
     a = ap.parse_args()
 
