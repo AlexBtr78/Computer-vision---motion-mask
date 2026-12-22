@@ -12,6 +12,8 @@ Methods (--method):
     multi      evidence over several frames, bodies filled, no network (use --step 3)
     v4         final course-first version (notebook 04): v3 + rigid lines, fallback epipole,
                registration guard, movable classes; --course for the network-free preset
+    8point     v4 without network, camera motion by a hand-written normalized 8-point algorithm,
+               evidence checked against the frame before and after (use --step 3)
     free       the free approach (notebook 05): RAFT + MAGSAC++ + Depth Anything V2 +
                YOLO11m-seg tracking (slow on CPU: ~20 s per pair)
 
@@ -45,6 +47,7 @@ from motion_mask import Params, draw_arrows, flow_to_bgr, process_pair  # noqa: 
 from motion_mask.flow import homography_flow  # noqa: E402
 from motion_mask.mask_course import MaskParams, seeds_from_difference  # noqa: E402
 from motion_mask.pipeline_course import register_pair, sequence_masks  # noqa: E402
+from motion_mask.pipeline_epipolar import process_video  # noqa: E402
 from motion_mask.pipeline_v3 import V3Params, process_pair_v3, track_memory  # noqa: E402
 from motion_mask.multiframe import MultiParams  # noqa: E402
 from motion_mask.pipeline_multi import stream_masks  # noqa: E402
@@ -236,6 +239,36 @@ def run_multi(a, frames, wr):
         wr.write(idx, r.mask, panels, reg, len(r.groups))
 
 
+def run_8point(a, frames, wr):
+    """Camera motion by the normalized 8-point algorithm, compared with the frame before and after."""
+    kept = deque()
+
+    def grays():
+        for idx, small, gray in frames:
+            kept.append((idx, small, gray))
+            yield gray
+    for r in process_video(grays(), step=1):
+        idx, small, gray = kept.popleft()
+        q = r.pairs[-1]
+        flow_h, _ = homography_flow(q.reg.H, gray.shape)
+        lines = small.copy()
+        if q.fund is not None:                       # epipolar lines l' = F p of some blocks
+            C = q.field.centers[q.field.reliable]
+            for (x, y), used in list(zip(C, q.fund.used))[::max(1, len(C) // 40)]:
+                l0, l1, l2 = q.fund.F @ (x, y, 1.0)
+                n = max(np.hypot(l0, l1), 1e-12)
+                d = (l0 * x + l1 * y + l2) / n
+                c, u = np.array([x - d * l0 / n, y - d * l1 / n]), np.array([-l1, l0]) / n * 25
+                cv2.line(lines, tuple(int(v) for v in c - u), tuple(int(v) for v in c + u),
+                         (0, 255, 0) if used else (0, 0, 255), 1, cv2.LINE_AA)
+        ev = small.copy(); ev[q.relief] = (255, 128, 0); ev[r.evidence] = (0, 0, 255)
+        panels = (label(draw_arrows(small, flow_h, scale=1.5), f"frame {idx}: camera flow from H"),
+                  label(lines, "epipolar lines l' = F p (red: block left out)" if q.fund else "no parallax: homography only"),
+                  label(ev, "evidence (red), static relief (blue)"),
+                  label(overlay_mask(small, r.mask), "mask"))
+        wr.write(idx, r.mask, panels, q.reg, "" if q.fund is None else f"{q.fund.used.mean():.3f}")
+
+
 def run_free(a, frames, wr):
     """Free approach: frames are read on demand (the pair gap is adaptive)."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -279,7 +312,7 @@ def main() -> None:
     ap.add_argument("--end", type=int, default=-1, help="last frame index (inclusive), -1 = end")
     ap.add_argument("--step", type=int, default=1, help="frame gap between the two frames of a pair")
     ap.add_argument("--width", type=int, default=640, help="working width (px); the mask is upsampled back")
-    ap.add_argument("--method", choices=["baseline", "course", "v3", "v4", "multi", "free"], default="baseline")
+    ap.add_argument("--method", choices=["baseline", "course", "v3", "v4", "8point", "multi", "free"], default="baseline")
     ap.add_argument("--save-pngs", action="store_true", help="also write lossless PNG masks")
     g = ap.add_argument_group("baseline (v1)")
     g.add_argument("--matcher", choices=["lk", "sift", "orb"], default="lk",
@@ -314,10 +347,10 @@ def main() -> None:
     small = (int(round(W * scale)), int(round(H * scale)))
 
     out_dir = Path(a.out) / (Path(a.video).stem + ("" if a.method == "baseline" else "_" + a.method))
-    extra = {"baseline": "resid_median_px", "course": "diff_median", "v3": "epipole", "v4": "epipole", "multi": "n_groups", "free": "ego_model"}[a.method]
+    extra = {"baseline": "resid_median_px", "course": "diff_median", "v3": "epipole", "v4": "epipole", "8point": "f_inlier_share", "multi": "n_groups", "free": "ego_model"}[a.method]
     wr = Writer(out_dir, fps / a.step, (W, H), small, a.save_pngs, extra)
     frames = read_frames(cap, a.start, end, 1 if a.method == "free" else a.step, small)
-    {"baseline": run_baseline, "course": run_course, "v3": run_v3, "v4": run_v3, "multi": run_multi, "free": run_free}[a.method](a, frames, wr)
+    {"baseline": run_baseline, "course": run_course, "v3": run_v3, "v4": run_v3, "8point": run_8point, "multi": run_multi, "free": run_free}[a.method](a, frames, wr)
     wr.close()
 
 

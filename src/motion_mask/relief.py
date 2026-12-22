@@ -210,7 +210,7 @@ def parallax_difference(gray_a, gray_b, H, e: np.ndarray, s_max: float, step: fl
 # ---------------------------------------------------------------------------
 def static_line_band(gray_a, gray_b, H, min_len: float = 90.0, max_shift: float = 20.0,
                      tol_phi_deg: float = 3.0, min_cover: float = 0.6, band_px: int = 3,
-                     tau: float = 10.0, exclude: np.ndarray | None = None):
+                     tau: float = 10.0, exclude: np.ndarray | None = None, edges=None):
     """Pixels of long straight structures that moved rigidly as a whole: static relief.
 
     Course tools only: Hough lines l = (a, b, c) of A and B, prediction l' ~ H^-T l.
@@ -222,12 +222,13 @@ def static_line_band(gray_a, gray_b, H, min_len: float = 90.0, max_shift: float 
 
     A moving straight edge would pass the same test, so lines must be long (min_len: a door
     frame or a pole, rarely a limb) and, when given, outside the detected objects.
+    edges: optional (edges of A, edges of B) already computed.
     """
     from .edges import detect_edges
     from .lines import hough_lines, transform_lines
     h, w = gray_a.shape
-    la = hough_lines(detect_edges(gray_a), (h, w))
-    lb = hough_lines(detect_edges(gray_b), (h, w))
+    ea, eb = edges if edges is not None else (detect_edges(gray_a), detect_edges(gray_b))
+    la, lb = hough_lines(ea, (h, w)), hough_lines(eb, (h, w))
     out = np.zeros((h, w), bool)
     found = []
     if len(la) == 0 or len(lb) == 0:

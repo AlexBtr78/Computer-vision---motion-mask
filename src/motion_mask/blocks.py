@@ -42,23 +42,32 @@ class BlockField:
 
 def _block_zsad(a: np.ndarray, b: np.ndarray, block: int) -> np.ndarray:
     """Mean |(a-b) - mean(a-b)| inside each block -> (gh, gw)."""
-    d = a - b
-    gh, gw = d.shape[0] // block, d.shape[1] // block
-    t = d[:gh * block, :gw * block].reshape(gh, block, gw, block)
-    m = t.mean(axis=(1, 3), keepdims=True)
-    return np.abs(t - m).mean(axis=(1, 3))
+    gh, gw = a.shape[0] // block, a.shape[1] // block
+    size = (gw * block, gh * block)
+    d = cv2.subtract(a, b)[:size[1], :size[0]]
+    m = cv2.resize(d, (gw, gh), interpolation=cv2.INTER_AREA)            # exact block means
+    m = cv2.resize(m, size, interpolation=cv2.INTER_NEAREST)
+    return cv2.resize(cv2.absdiff(d, m), (gw, gh), interpolation=cv2.INTER_AREA)
 
 
-def _shifted(img: np.ndarray, dens: np.ndarray, sx: float, sy: float, xs, ys) -> np.ndarray:
-    mx = (xs + dens[..., 0] + sx).astype(np.float32)
-    my = (ys + dens[..., 1] + sy).astype(np.float32)
-    return cv2.remap(img, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+def _patches(b: np.ndarray, disp: np.ndarray, block: int, r: int) -> np.ndarray:
+    """Every block of B at its displacement, with a margin of r pixels, side by side in one image of
+    (gh * n, gw * n), n = block + 2 r.  The shifts of the search are then plain slices, instead of
+    one resampling of B per shift.  Displacements are whole pixels at this stage."""
+    gh, gw = disp.shape[:2]
+    h, w = b.shape
+    n = block + 2 * r
+    off = np.arange(-r, block + r)
+    d = np.rint(disp).astype(np.intp)
+    ys = (np.arange(gh)[:, None] * block + d[..., 1])[:, None, :, None] + off[None, :, None, None]
+    xs = (np.arange(gw)[None, :] * block + d[..., 0])[:, None, :, None] + off[None, None, None, :]
+    idx = np.clip(ys, 0, h - 1) * w + np.clip(xs, 0, w - 1)
+    return b.ravel()[idx].reshape(gh, n, gw, n)
 
 
-def _dense(disp_blocks: np.ndarray, block: int) -> np.ndarray:
-    gh, gw = disp_blocks.shape[:2]
-    return cv2.resize(disp_blocks.astype(np.float32), (gw * block, gh * block),
-                      interpolation=cv2.INTER_NEAREST)
+def _slice(patches: np.ndarray, block: int, r: int, sx: int, sy: int) -> np.ndarray:
+    gh, _, gw, _ = patches.shape
+    return patches[:, r + sy:r + sy + block, :, r + sx:r + sx + block].reshape(gh * block, gw * block)
 
 
 def _coarse_search(a, b, block, search):
@@ -80,14 +89,12 @@ def _coarse_search(a, b, block, search):
 
 
 def _refine(a, b, disp, block, r):
-    h, w = a.shape
-    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
-    dens = _dense(disp, block)
+    pt = _patches(b, disp, block, r)
     best = np.full(disp.shape[:2], np.inf, np.float32)
     out = disp.copy()
     for sy in range(-r, r + 1):
         for sx in range(-r, r + 1):
-            c = _block_zsad(a, _shifted(b, dens, sx, sy, xs, ys), block) + 1e-3 * (abs(sx) + abs(sy))
+            c = _block_zsad(a, _slice(pt, block, r, sx, sy), block) + 1e-3 * (abs(sx) + abs(sy))
             upd = c < best
             best[upd] = c[upd]
             out[upd] = disp[upd] + np.array([sx, sy], np.float32)
@@ -95,14 +102,12 @@ def _refine(a, b, disp, block, r):
 
 
 def _subpixel(a, b, disp, block):
-    h, w = a.shape
-    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
-    dens = _dense(disp, block)
-    c0 = _block_zsad(a, _shifted(b, dens, 0, 0, xs, ys), block)
+    pt = _patches(b, disp, block, 1)
+    c0 = _block_zsad(a, _slice(pt, block, 1, 0, 0), block)
     out = disp.copy()
     for axis, (ex, ey) in enumerate(((1, 0), (0, 1))):
-        cm = _block_zsad(a, _shifted(b, dens, -ex, -ey, xs, ys), block)
-        cp = _block_zsad(a, _shifted(b, dens, ex, ey, xs, ys), block)
+        cm = _block_zsad(a, _slice(pt, block, 1, -ex, -ey), block)
+        cp = _block_zsad(a, _slice(pt, block, 1, ex, ey), block)
         den = cm - 2 * c0 + cp
         with np.errstate(divide="ignore", invalid="ignore"):
             delta = np.where(den > 1e-6, 0.5 * (cm - cp) / den, 0.0)
@@ -149,3 +154,25 @@ def block_match(gray_a: np.ndarray, gray_b: np.ndarray, block: int = 8, levels: 
     return BlockField(np.stack([CX.ravel(), CY.ravel()], 1), disp.reshape(-1, 2),
                       cost.ravel(), c0.ravel(), lam_min.ravel(), rel.ravel(),
                       (gh, gw), block, (h0, w0))
+
+
+def two_way_error(fab: BlockField, fba: BlockField) -> np.ndarray:
+    """For every block of A: follow its match to B, follow B's own match back to A, and return how
+    far from the start it lands (px).  A right match comes back; a block that slid along a door
+    edge, or matched another part of the picture, usually does not.  (Own check, not in the slides.)
+
+    B's displacement is read at the block centres of B nearest to the landing point (up to four),
+    keeping the one that comes back best."""
+    gh, gw = fba.grid
+    b = fba.block
+    land = fab.centers + fab.disp
+    D = fba.disp.reshape(gh, gw, 2)
+    g = (land - (b / 2 - 0.5)) / b                      # landing point in units of B blocks (x, y)
+    g0 = np.floor(g).astype(int)
+    err = np.full(len(land), np.inf)
+    for dy in (0, 1):
+        for dx in (0, 1):
+            ix = np.clip(g0[:, 0] + dx, 0, gw - 1)
+            iy = np.clip(g0[:, 1] + dy, 0, gh - 1)
+            err = np.minimum(err, np.linalg.norm(D[iy, ix] + fab.disp, axis=1))
+    return err

@@ -32,6 +32,7 @@ from motion_mask.evaluation import ANNOTATIONS, load_real_gt, real_scores  # noq
 from motion_mask.pipeline_course import process_pair_course  # noqa: E402
 from motion_mask.multiframe import MultiParams, body_mask  # noqa: E402
 from motion_mask.pipeline_multi import register_sequence  # noqa: E402
+from motion_mask.pipeline_epipolar import process_video  # noqa: E402
 from motion_mask.pipeline_v3 import V3Params, process_pair_v3, track_memory  # noqa: E402
 from motion_mask.pipeline_v4 import preset, process_pair_v4  # noqa: E402
 
@@ -96,6 +97,8 @@ class Frames:
 
 def pairs_for(method, memory):
     """Number of pairs masks_for processes for one annotated frame."""
+    if method == "8point":
+        return 2                       # (t - step, t) and (t, t + step), as when a whole video is processed
     return 1 if method in ("v1", "v2") else (max(memory, 4) if method.startswith("free") else memory) + 1
 
 
@@ -118,6 +121,9 @@ def masks_for(method, frames, t, step, memory, params=None, cache=True):
         # on a video each pair is registered once and reused by the whole window
         _MULTI_MS[0] = 1000 * ((t1 - t0) / len(Hs) + time.perf_counter() - t1)
         return mask
+    if method == "8point":
+        near = [s for s in (t - step, t, t + step) if s >= 0]
+        return list(process_video([frames(s)[1] for s in near], 1, params))[near.index(t)].mask
     if method.startswith("free"):
         seg_ = free_segmenter(params)
         seg_.reset()
@@ -192,7 +198,7 @@ def summarize(rows):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--methods", nargs="+", default=["v1", "v2", "v3", "v4", "v4-cours"],
-                    help="v1 v2 v3 v4 v4-cours multi multi-outline free")
+                    help="v1 v2 v3 v4 v4-cours 8point multi multi-outline free")
     ap.add_argument("--step", type=int, default=3)
     ap.add_argument("--memory", type=int, default=3)
     ap.add_argument("--set", default="hallway", help="hallway, dev, test, or the name of one clip")
