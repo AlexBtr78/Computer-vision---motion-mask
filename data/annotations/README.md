@@ -14,11 +14,11 @@ and have not been checked by a person yet.
 
 ## Source and licence
 
-The clips are sequences of the DAVIS 2017 dataset, taken from the TAP-Vid-DAVIS archive (Google DeepMind). Some
-come from YouTube (links in `sets.json`). The archive says "The videos are owned by the respective creators", and
-gives CC BY 4.0 for its point annotations only. The frames are therefore **not** in this repository:
-`python scripts/fetch_clips.py` downloads them to `data/clips/` (git-ignored). Credit: Pont-Tuset et al., *The 2017
-DAVIS Challenge on Video Object Segmentation*, 2017; Doersch et al., *TAP-Vid*, 2022.
+The clips are sequences of the DAVIS 2017 dataset, taken from the TAP-Vid-DAVIS archive (Google DeepMind).
+`dance-twirl` and `soapbox` were filmed by the DAVIS authors, who release their dataset under CC BY-NC 4.0. The other
+three come from YouTube (links in `sets.json`) and keep the terms of their source page. The frames are therefore **not** in this
+repository: `python scripts/fetch_clips.py` downloads them to `data/clips/` (git-ignored). Credit: Pont-Tuset et al.,
+*The 2017 DAVIS Challenge on Video Object Segmentation*, 2017; Doersch et al., *TAP-Vid*, 2022.
 
 Each clip was checked for cuts: the grey-level histograms of consecutive frames never correlate below 0.98,
 and six frames spread over each clip show one continuous scene.
@@ -31,6 +31,11 @@ Same values as `hallway/README.md` (0 static, 1 moving, 2 ambiguous, 3 ignored b
 2. For each frame t, frames t-6 and t+6 were aligned on t and compared by eye. Each object got M (moving),
    A (ambiguous, barely moves) or S (static) in `<clip>/labels.json`, with a box from YOLO11m-seg or drawn by hand.
 3. SAM 2.1-B draws the outline from the box and points (`make_gt_clips.py`), then each outline was looked at.
+
+Independent check: DAVIS publishes masks drawn by its own annotators. On the pixels that are scored here
+(ignored areas left out), the moving areas agree with them at a mean IoU of 0.99 on `loading`, 0.96 on `dance-twirl`, 0.99 on
+`parkour` and 0.99 on `soapbox`. The differences are dress ribbons and the plastic wrap under the carried box. DAVIS marks
+objects, not motion, so it cannot confirm the moving/static labels, in particular those of `lab-coat`.
 
 Conventions that change the scores:
 

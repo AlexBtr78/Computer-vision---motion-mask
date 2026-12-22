@@ -1,5 +1,5 @@
 {
-  "status": "draft: outlines and labels not yet checked by a person",
+  "status": "draft: labels not yet checked by a person; outlines agree with the DAVIS masks (README.md)",
   "sets": {
     "hallway": ["hallway"],
     "dev": ["loading", "dance-twirl"],
@@ -9,27 +9,32 @@
     "loading": {
       "n_frames": 50, "uncut": true,
       "scene": "indoor shop, person carrying a box past a second person; hand-held pan",
-      "source": "https://www.youtube.com/watch?v=C35Rnl81jnc"
+      "source": "https://www.youtube.com/watch?v=C35Rnl81jnc",
+      "license": "terms of the source page, owned by its creator"
     },
     "dance-twirl": {
       "n_frames": 90, "uncut": true,
       "scene": "outdoor show, one dancer in front of a seated crowd; hand-held pan",
-      "source": "DAVIS 2016/2017 (not listed in TAP-Vid SOURCES.md)"
+      "source": "filmed by the DAVIS authors",
+      "license": "CC BY-NC 4.0"
     },
     "parkour": {
       "n_frames": 100, "uncut": true,
       "scene": "outdoor, one runner followed by a fast pan, strong relief (wall, fence)",
-      "source": "https://www.youtube.com/watch?v=cpcUARb6p0c"
+      "source": "https://www.youtube.com/watch?v=cpcUARb6p0c",
+      "license": "terms of the source page, owned by its creator"
     },
     "soapbox": {
       "n_frames": 99, "uncut": true,
       "scene": "outdoor street, cart with driver and pusher, spectators standing; fast pan",
-      "source": "DAVIS 2016/2017 (not listed in TAP-Vid SOURCES.md)"
+      "source": "filmed by the DAVIS authors",
+      "license": "CC BY-NC 4.0"
     },
     "lab-coat": {
       "n_frames": 47, "uncut": true,
       "scene": "outdoor field, camera approaches three people who stand still (no moving object: measures false positives)",
-      "source": "https://www.youtube.com/watch?v=5IElrBQ5wb4"
+      "source": "https://www.youtube.com/watch?v=5IElrBQ5wb4",
+      "license": "terms of the source page, owned by its creator"
     }
   }
 }
