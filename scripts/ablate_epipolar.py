@@ -27,22 +27,22 @@ from motion_mask.fundamental import OUTLIER_STEPS  # noqa: E402
 from motion_mask.pipeline_epipolar import EpipolarParams, match_pair, process_frame  # noqa: E402
 
 P = EpipolarParams()
-V4 = replace(P, model="v4", two_way=False, aligned_h=False)
+OLD = replace(P, course_rules=False)                      # V4's later stages: morphology, regions closed by edges
+V4 = replace(OLD, model="v4", two_way=False, aligned_h=False)
 # name: (parameters, compare with the earlier frame too?)
 VARIANTS = {
     "V4 without network": (V4, False),
     "+ two-way block check": (replace(V4, two_way=True), False),
     "+ best-aligned H": (replace(V4, two_way=True, aligned_h=True), False),
     "+ earlier and later frame": (replace(V4, two_way=True, aligned_h=True), True),
-    "+ 8-point F (default)": (P, True),
+    "+ 8-point F": (OLD, True),
+    "+ course rules (default)": (P, True),
     "homography only": (replace(P, model="H"), True),
     "8-point, no rejection": (replace(P, outliers="none", cell=0), True),
     "8-point, by residual": (replace(P, outliers="residual", cell=0), True),
-    "8-point, strips, no balance": (replace(P, cell=0), True),
+    "8-point, strips + balance": (replace(P, outliers="strips", cell=80), True),
     "8-point, Tukey": (replace(P, outliers="tukey", cell=0), True),
-    "8-point, RANSAC": (replace(P, outliers="ransac", cell=0), True),
     "default, relief on both sides": (replace(P, one_side=False), True),
-    "default, second pass": (replace(P, passes=2), True),
     "default, one pair": (P, False),
     "homography only, one pair": (replace(P, model="H"), False),
 }
@@ -56,7 +56,7 @@ def score_frame(job):
     others = [frames(t + step)[1]] + ([frames(t - step)[1]] if t >= step else [])
     matches, rows = {}, []
     for name, (p, both) in VARIANTS.items():
-        key = (p.two_way, p.aligned_h)
+        key = (p.two_way, p.aligned_h, p.course_rules)
         if key not in matches:
             matches[key] = [match_pair(a, o, p)[0] for o in others]
         n = len(others) if both else 1

@@ -17,8 +17,8 @@ Course steps (`eight_point`):
   4. de-normalise: F = T'^T F_q T.
 
 Outliers.  Moving people are wrong correspondences for F.  The slides only say "reject outliers"
-and "measure residual errors"; the way to do it is therefore a separate, replaceable step
-(`OUTLIER_STEPS`), and each one carries a label saying whether it is on the slides.
+and "measure residual errors" without a method, so a well-documented method may be used
+(RANSAC by default); it is a separate, replaceable step (`OUTLIER_STEPS`).
 
 Limits.  F is not defined when the camera only rotates (t = 0, so [t]x R = 0) nor when all the
 points lie on one plane.  `has_parallax` detects both, and the homography must then be kept.  A
@@ -157,32 +157,41 @@ def _tukey_weights(X, Xp, w0, iters=10, min_scale=0.25):
 
 
 def _ransac(X, Xp, w0, iters=500, tol=1.0, seed=0):
-    """Random samples of 8 points; keep the largest set within tol pixels."""
+    """Random samples of 8 points; keep the largest set within tol pixels (Fischler and Bolles, 1981).
+
+    The samples are solved together, with the course steps of `eight_point`.  Normalisation is done
+    once on all the points.  The seed is fixed: same images, same result."""
     rng = np.random.default_rng(seed)
     idx = np.nonzero(w0 > 0)[0]
-    best = w0
-    best_n = -1
-    for _ in range(iters):
-        s = rng.choice(idx, 8, replace=False)
-        ok = epipolar_residual(eight_point(X[s], Xp[s]), X, Xp) < tol
-        n = int(ok[idx].sum())
-        if n > best_n:
-            best, best_n = w0 * ok, n
+    q, T = normalize_points(X[idx])
+    qp, Tp = normalize_points(Xp[idx])
+    rows = np.einsum("ni,nj->nij", _hom(qp), _hom(q)).reshape(-1, 9)
+    pick = np.argsort(rng.random((iters, len(idx))), axis=1)[:, :8]
+    f = np.linalg.svd(rows[pick])[2][:, -1].reshape(-1, 3, 3)
+    U, s, Vt = np.linalg.svd(f)
+    s[:, 2] = 0
+    F = Tp.T @ (U * s[:, None, :]) @ Vt @ T
+    h, hp = _hom(X), _hom(Xp)
+    Lb, La = h @ F.transpose(0, 2, 1), hp @ F                       # l' = F p and l = F^T p'
+    e = np.abs(np.einsum("sni,ni->sn", Lb, hp))                     # |p'^T F p|, the same for both lines
+    n = np.minimum(np.hypot(Lb[..., 0], Lb[..., 1]), np.hypot(La[..., 0], La[..., 1]))
+    ok = e < tol * n                                                # larger of the two distances < tol
+    best = w0 * ok[np.argmax(ok[:, idx].sum(1))]
     return best if (best > 0).sum() >= 8 else w0
 
 
 @dataclass(frozen=True)
 class OutlierStep:
     fn: object
-    status: str      # "course", "course-based" (slides give the principle, not the recipe) or "external"
+    status: str      # "course" = on the slides; "documented" = textbook way to "reject outliers"; "own" = ours
 
 
 OUTLIER_STEPS = {
     "none": OutlierStep(_keep_all, "course"),
-    "residual": OutlierStep(_reject_by_residual, "course-based"),
-    "strips": OutlierStep(_leave_strips_out, "course-based"),
-    "tukey": OutlierStep(_tukey_weights, "external"),
-    "ransac": OutlierStep(_ransac, "external"),
+    "residual": OutlierStep(_reject_by_residual, "documented"),
+    "strips": OutlierStep(_leave_strips_out, "own"),
+    "tukey": OutlierStep(_tukey_weights, "documented"),
+    "ransac": OutlierStep(_ransac, "documented"),
 }
 
 
@@ -205,8 +214,8 @@ def cell_weights(X: np.ndarray, use: np.ndarray, cell: float) -> np.ndarray:
     return w
 
 
-def estimate_fundamental(X, Xp, outliers: str = "strips", ignore: np.ndarray | None = None,
-                         cell: float = 80.0, min_points: int = 30) -> Fundamental | None:
+def estimate_fundamental(X, Xp, outliers: str = "ransac", ignore: np.ndarray | None = None,
+                         cell: float = 0.0, min_points: int = 30) -> Fundamental | None:
     """Normalized 8-point F with the chosen outlier step.
 
     ignore: bool per correspondence, known to be moving (e.g. inside the previous mask); they do not

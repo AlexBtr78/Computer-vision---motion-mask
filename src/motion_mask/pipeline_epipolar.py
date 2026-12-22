@@ -12,6 +12,9 @@ one can be measured alone (scripts/ablate_epipolar.py):
   (always)  the evidence must appear against an earlier AND a later frame.  With one pair the
             difference also marks the background that the person hides or uncovers in the other
             frame; that part changes with the other frame, the person at time t does not;
+  course_rules  only steps that the slides name (docs/rounds_8point.md): the residual is measured on
+            whole blocks and the mask is made of the moving blocks.  False: V4's later stages, with
+            morphology and regions closed by edges;
   passes    2: fit again without the blocks inside the first mask (people pull H and F).
 
 When the camera only rotates or the scene is flat, F is not defined and the homography is used alone.
@@ -39,9 +42,13 @@ class EpipolarParams:
     two_way: bool = True
     two_way_px: float = 2.0
     model: str = "8point"             # "8point" | "v4"
-    outliers: str = "strips"
-    cell: float = 80.0
-    passes: int = 1
+    outliers: str = "ransac"
+    cell: float = 0.0
+    passes: int = 1                   # (course_rules=False only)
+    course_rules: bool = True
+    k_mad: float = 4.0                # moving block: residual above median + k_mad * robust spread ...
+    min_tau: float = 7.0              #   ... and above this many grey levels
+    static_share: float = 0.3         # block dropped if this share of it is a rigid straight structure
     aligned_h: bool = True            # keep the candidate H that aligns the most textured blocks
     min_points: int = 30              # fewer blocks than this: homography only
     min_parallax_blocks: int = 25     # blocks off the plane but on their epipolar line; fewer: homography only
@@ -74,6 +81,15 @@ class EpipolarResult:
     pairs: list                       # PairEvidence, one per other frame
 
 
+def _epipolar_start(F, px, py, xs, ys):
+    """For every pixel x: the point of l' = F x nearest to (px, py) = H x, and the direction of l'."""
+    la, lb, lc = (F[i, 0] * xs + F[i, 1] * ys + F[i, 2] for i in range(3))
+    n2 = np.maximum(la * la + lb * lb, 1e-24)
+    d = (la * px + lb * py + lc) / n2
+    n = np.sqrt(n2)
+    return [v.astype(np.float32) for v in (px - d * la, py - d * lb, -lb / n, la / n)]
+
+
 def _line_search(gray_a, gray_b, F, H, s_range, step, smooth_sigma):
     """offset -> min over s of |A(x) - B(p0 + s u) - offset|, where l' = F x is the epipolar line of
     pixel x, u its direction and p0 the point of l' nearest to H x (s_range = lowest, highest s)."""
@@ -81,12 +97,7 @@ def _line_search(gray_a, gray_b, F, H, s_range, step, smooth_sigma):
     flow, _ = homography_flow(H, (h, w))
     ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
     px, py = xs + flow[..., 0], ys + flow[..., 1]
-    la, lb, lc = (F[i, 0] * xs + F[i, 1] * ys + F[i, 2] for i in range(3))
-    n2 = np.maximum(la * la + lb * lb, 1e-24)
-    d = (la * px + lb * py + lc) / n2
-    n = np.sqrt(n2)
-    x0, y0 = (px - d * la).astype(np.float32), (py - d * lb).astype(np.float32)
-    ux, uy = (-lb / n).astype(np.float32), (la / n).astype(np.float32)
+    x0, y0, ux, uy = _epipolar_start(F, px, py, xs, ys)
     a, b = gray_a.astype(np.float32), gray_b.astype(np.float32)
 
     def difference(offset):
@@ -107,24 +118,58 @@ def line_shift(F, X, P, Xp):
     return ((Xp - P) * u).sum(1)
 
 
+def nearest_difference(a, b):
+    """|A(x) - B(x + d)| for the best shift d of at most 1 px: tolerates a sub-pixel error of H."""
+    h, w = a.shape
+    big = cv2.copyMakeBorder(b, 1, 1, 1, 1, cv2.BORDER_REPLICATE)
+    d = cv2.absdiff(a, b)
+    for dy in range(3):
+        for dx in range(3):
+            d = cv2.min(d, cv2.absdiff(a, big[dy:dy + h, dx:dx + w]))
+    return d
+
+
+def block_mean(img, block: int) -> np.ndarray:
+    gh, gw = img.shape[0] // block, img.shape[1] // block
+    return cv2.resize(img[:gh * block, :gw * block].astype(np.float32), (gw, gh), interpolation=cv2.INTER_AREA)
+
+
+def block_residual(gray_a, gray_b, H, block: int, F=None, s_range=(0.0, 0.0), step: float = 1.0):
+    """Residual error of the camera motion on each block (mean grey difference), and which blocks land
+    inside B.  With F, a block may also shift along its epipolar line l' = F p, by one amount for
+    the whole block (one depth): what remains is not explained by relief."""
+    h, w = gray_a.shape
+    flow, _ = homography_flow(H, (h, w))
+    ys, xs = np.mgrid[0:h, 0:w].astype(np.float32)
+    px, py = xs + flow[..., 0], ys + flow[..., 1]
+    inside = block_mean((px >= 0) & (px <= w - 1) & (py >= 0) & (py <= h - 1), block) > 0.999
+    bw = cv2.remap(gray_b, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    lit = block_mean(gray_a, block) - block_mean(bw, block)
+    offset = float(np.median(lit[inside])) if inside.any() else 0.0           # change of exposure
+    same_light = cv2.LUT(gray_b, np.clip(np.arange(256) + round(offset), 0, 255).astype(np.uint8))
+    bw = cv2.remap(same_light, px, py, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    best = block_mean(nearest_difference(gray_a, bw), block)
+    if F is not None:
+        x0, y0, ux, uy = _epipolar_start(F, px, py, xs, ys)
+        for s in np.arange(s_range[0], s_range[1] + 1e-6, step, dtype=np.float32):
+            bs = cv2.remap(same_light, x0 + s * ux, y0 + s * uy, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            best = np.minimum(best, block_mean(cv2.absdiff(gray_a, bs), block))
+    return best, inside
+
+
 def aligned_share(gray_a, gray_b, H, tau: float = 7.0, block: int = 8, min_grad: float = 4.0) -> float:
     """Share of the textured blocks of A that B, resampled by H, reproduces (mean grey difference
     below tau, +-1 px tolerance).  Blocks that H sends outside B count as not reproduced.
     (Criterion found in the body-filling work of this project; no labels involved.)"""
     h, w = gray_a.shape
-    gh, gw = h // block, w // block
     bw = cv2.warpPerspective(gray_b, H, (w, h), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
     inside = cv2.warpPerspective(np.full((h, w), 255, np.uint8), H, (w, h),
                                  flags=cv2.INTER_NEAREST | cv2.WARP_INVERSE_MAP)
-    k = np.ones((3, 3), np.uint8)
-    hi, lo = cv2.dilate(bw, k), cv2.erode(bw, k)          # grey levels found within +-1 px
-    d = cv2.max(cv2.subtract(gray_a, hi), cv2.subtract(lo, gray_a))
+    d = nearest_difference(gray_a, bw)
 
-    def mean(img):
-        return cv2.resize(img[:gh * block, :gw * block].astype(np.float32), (gw, gh), interpolation=cv2.INTER_AREA)
     grad = np.abs(cv2.Sobel(gray_a, cv2.CV_32F, 1, 0)) + np.abs(cv2.Sobel(gray_a, cv2.CV_32F, 0, 1))
-    textured = mean(grad) / 8 > min_grad
-    good = (mean(d) < tau) & (mean(inside) > 250)
+    textured = block_mean(grad, block) / 8 > min_grad
+    good = (block_mean(d, block) < tau) & (block_mean(inside, block) > 250)
     return float(good[textured].mean()) if textured.any() else 0.0
 
 
@@ -147,14 +192,19 @@ def _register(gray_a, gray_b, fld, edges_a, edges_b, p):
                    info=dict(reg.info or {}, aligned=scores[i]))
 
 
+def line_edges(gray, p):
+    """Edges for the Hough lines; under the course rules without connected components."""
+    return detect_edges(gray, hysteresis=not p.course_rules)
+
+
 def match_pair(gray_a, gray_b, p: EpipolarParams | None = None, edges_a=None, edges_b=None):
     """Blocks and homography of A -> B and of B -> A: ((reg, field), (reg, field)).
 
     The two-way check needs both matchings anyway, so a video reads each pair once: the first
     result serves frame A (its later frame), the second one frame B (its earlier frame)."""
     p = p or EpipolarParams()
-    ea = edges_a if edges_a is not None else detect_edges(gray_a)
-    eb = edges_b if edges_b is not None else detect_edges(gray_b)
+    ea = edges_a if edges_a is not None else line_edges(gray_a, p)
+    eb = edges_b if edges_b is not None else line_edges(gray_b, p)
     wide = dict(levels=4, search=12)                   # second try, fast camera pan (as in v3)
     for kw in ({}, wide):
         fab, fba = block_match(gray_a, gray_b, **kw), block_match(gray_b, gray_a, **kw)
@@ -189,7 +239,7 @@ def pair_evidence(gray_a, gray_b, p: EpipolarParams, matched=None, ignore_mask=N
     C, P, R = block_residuals(fld, reg.H)
     res_h = np.linalg.norm(R, axis=1)
 
-    fund, search = None, None
+    fund, search, s_range = None, None, (0.0, 0.0)
     moving = res_h > p.v3.block_res_px
     if p.model == "8point":
         ignore = None if ignore_mask is None else _inside(ignore_mask, C)
@@ -219,6 +269,8 @@ def pair_evidence(gray_a, gray_b, p: EpipolarParams, matched=None, ignore_mask=N
             moving = (d > np.maximum(p.v3.block_epi_px, p.v3.block_epi_rel * res_h)) & (res_h > 1.0)
             search = (ep.e, ep.s_max)
 
+    if p.course_rules:
+        return _course_evidence(gray_a, gray_b, p, reg, fld, fund, moving, s_range, edges_a, edges_b)
     sr = seeds_from_difference(gray_a, gray_b, reg.H, p.v3.mask, edges_a=edges_a, parallax=search)
     relief = np.zeros(shape, bool)
     if search is not None:
@@ -242,14 +294,49 @@ def pair_evidence(gray_a, gray_b, p: EpipolarParams, matched=None, ignore_mask=N
     return PairEvidence(evidence, sr.weak, sr.valid, reg, fld, fund, sel, relief)
 
 
+def _course_evidence(gray_a, gray_b, p, reg, fld, fund, moving, s_range, edges_a, edges_b):
+    """Moving blocks: matched away from where the camera motion sends them, or not reproduced there."""
+    h, w = gray_a.shape
+    b = fld.block
+    r_h, inside = block_residual(gray_a, gray_b, reg.H, b)
+    r = r_h if fund is None else block_residual(gray_a, gray_b, reg.H, b, fund.F, s_range, p.search_step)[0]
+
+    def threshold(v):
+        med = float(np.median(v[inside]))
+        return max(p.min_tau, med + p.k_mad * 1.4826 * float(np.median(np.abs(v[inside] - med))))
+    if not inside.any():
+        inside = np.zeros_like(inside)
+        ev = weak = relief = inside
+    else:
+        tau = threshold(r)
+        ev, weak = r > tau, r > p.v3.mask.weak_ratio * tau
+        relief = (r_h > threshold(r_h)) & ~ev & inside
+    # matched blocks further than block_px from their epipolar line (or from H x without F)
+    sel = np.zeros(len(fld.reliable), bool)
+    sel[np.nonzero(fld.reliable)[0][moving]] = True
+    gh, gw = ev.shape
+    ev = (ev | (sel.reshape(fld.grid)[:gh, :gw] & weak)) & inside
+    if p.lines and reg.ok:
+        ends = (edges_a if edges_a is not None else line_edges(gray_a, p),
+                edges_b if edges_b is not None else line_edges(gray_b, p))
+        rigid, _ = static_line_band(gray_a, gray_b, reg.H, edges=ends)
+        ev &= block_mean(rigid, b) < p.static_share
+
+    def pixels(m):
+        out = np.zeros((h, w), bool)
+        out[:gh * b, :gw * b] = np.repeat(np.repeat(m, b, 0), b, 1)
+        return out
+    return PairEvidence(pixels(ev), pixels(weak & inside), pixels(inside), reg, fld, fund, sel, pixels(relief))
+
+
 def process_frame(gray, others: list, p: EpipolarParams | None = None, matched=None,
                   ignore_mask=None, edges=None, edges_others=None) -> EpipolarResult:
     """Mask of `gray`.  others: the frames it is compared with, normally [frame t-3, frame t+3]; a
     single one gives the two-frame method.  A pixel is evidence when every comparison that sees it
     says so.  matched: optional list of (reg, field), one per other frame."""
     p = p or EpipolarParams()
-    edges = edges if edges is not None else detect_edges(gray)
-    eo = edges_others or [detect_edges(o) for o in others]
+    edges = edges if edges is not None else line_edges(gray, p)
+    eo = edges_others or [line_edges(o, p) for o in others]
     matched = matched or [match_pair(gray, o, p, edges, e)[0] for o, e in zip(others, eo)]
     ignore = ignore_mask
     for n in range(max(p.passes, 1)):
@@ -257,6 +344,8 @@ def process_frame(gray, others: list, p: EpipolarParams | None = None, matched=N
         seen = np.any([q.valid for q in pairs], axis=0)
         evidence = np.all([q.evidence | ~q.valid for q in pairs], axis=0) & seen
         weak = np.all([q.weak | ~q.valid for q in pairs], axis=0) & seen
+        if p.course_rules:
+            return EpipolarResult(evidence.astype(np.uint8) * 255, evidence, weak, seen, pairs)
         if n + 1 < p.passes:
             ignore = outline(evidence, p) if ignore_mask is None else ignore_mask
     cells = detect_edges(gray, low=p.v3.cell_low, high=p.v3.cell_high).edges
@@ -278,7 +367,7 @@ def process_video(grays, step: int = 3, p: EpipolarParams | None = None):
     for i, g in enumerate(grays):
         if i % step:
             continue
-        new = (g, detect_edges(g))
+        new = (g, line_edges(g, p))
         if cur is not None:
             to_new, to_cur = match_pair(cur[0], g, p, cur[1], new[1])
             yield result((*new, to_new))
