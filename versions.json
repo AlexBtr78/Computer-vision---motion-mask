@@ -45,9 +45,8 @@
       "title": "free approach: RAFT, MAGSAC++, Depth Anything V2, YOLO11m-seg",
       "code": "archive/v1-v5",
       "method": "free",
-      "pairs": 5,
       "notebook": "archive/v1-v5/notebooks/05_approche_libre.ipynb",
-      "requirements": "requirements-free.txt"
+      "requirements": "archive/v1-v5/requirements-scores-04-05.txt"
     }
   }
 }
