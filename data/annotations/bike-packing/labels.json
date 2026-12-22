@@ -1,0 +1,26 @@
+{
+ "12": [
+  {"label": "M", "what": "person", "davis": [2]},
+  {"label": "M", "what": "bicycle turned by the person", "davis": [1], "holes": true}
+ ],
+ "22": [
+  {"label": "M", "what": "person", "davis": [2]},
+  {"label": "M", "what": "bicycle turned by the person", "davis": [1], "holes": true}
+ ],
+ "32": [
+  {"label": "M", "what": "person", "davis": [2]},
+  {"label": "A", "what": "bicycle, held but still", "davis": [1], "holes": true}
+ ],
+ "42": [
+  {"label": "M", "what": "person", "davis": [2]},
+  {"label": "M", "what": "bicycle turned by the person", "davis": [1], "holes": true}
+ ],
+ "52": [
+  {"label": "M", "what": "person", "davis": [2]},
+  {"label": "M", "what": "bicycle turned by the person", "davis": [1], "holes": true}
+ ],
+ "62": [
+  {"label": "M", "what": "person", "davis": [2]},
+  {"label": "M", "what": "bicycle turned by the person", "davis": [1], "holes": true}
+ ]
+}

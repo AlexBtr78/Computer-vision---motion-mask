@@ -1,24 +1,51 @@
 # Annotated real videos
 
-`sets.json` lists the clips, their source and the split. The split is by whole video and was fixed before
-any method was scored on the new clips.
+`sets.json` lists the clips, their source and the split. The split is by whole video.
 
 | set | clips | use |
 |---|---|---|
 | `hallway` | our own video, 18 frames | settings of V1 to V5 were chosen on these frames |
-| `dev` | `loading`, `dance-twirl` (6 frames each) | free to use while improving a method |
-| `test` | `parkour`, `soapbox`, `lab-coat` (6 frames each) | final score only; no setting may be chosen on them |
+| `dev` | `loading`, `dance-twirl`, `parkour`, `soapbox`, `lab-coat` (6 frames each) | free to use while improving a method |
+| `test` | `lady-running`, `lindy-hop`, `bike-packing`, `stroller`, `skate-park` (6 frames each) | final score only; no setting may be chosen on them |
 
-**Status: draft.** The labels and outlines of the five new clips were prepared by Claude (an AI assistant)
-and have not been checked by a person yet.
+**Status.** The labels and outlines were prepared by Claude (an AI assistant). The author of the project checked
+`loading`, `dance-twirl`, `lab-coat` and the hallway persons and plant on 2026-12-22. `parkour`, `soapbox`, the hallway doors
+and the five test clips have not been commented on yet.
+
+## Changes
+
+* **2026-12-22, second version** (scores before and after are not comparable):
+  * `hallway`: the plant counts as moving when it is lifted off the floor (frame 840), and is ignored when a hand holds it but it
+    stays on the floor (frame 780). By the same rule the front door counts as moving while it is opened (frame 100) or closed
+    (frame 260). These objects are in `hallway/objects.json`. The first version is in git at commit `baece28`.
+  * `dance-twirl`: the parts of the seated crowd that move slightly are ignored instead of static.
+  * `parkour`, `soapbox`, `lab-coat` moved from `test` to `dev`, because a final test had been run on them. Five new test clips.
+* **2026-12-22, first version**: 18 hallway frames (persons only), and five clips.
+
+## Rule
+
+An object counts as moving when its motion between frames t-6, t and t+6 would harm a 3D reconstruction of the scene. Slight
+movements (a head, a hand, a held object that stays in place) are ignored, neither moving nor static.
+
+* An object carried, ridden or pushed by a moving person counts as moving (box, cart, bicycle, stroller).
+* Cast shadows and reflections count as static.
+* Spectators count as static, except the parts that move visibly, which are ignored. Those parts are found automatically in
+  `dance-twirl`, `lady-running` and `skate-park` (`crowd_motion` in `make_gt_clips.py`). In `lady-running` this ignores most of the seated
+  people, because parallax cannot be told apart from small movements there.
+* `lab-coat`: nothing is labelled moving, so it has no IoU. It measures the false positives on people who stand still while
+  the camera approaches. One person, whose hands move a little, is ignored.
+* `lindy-hop`: background dancers without a DAVIS mask are ignored.
+* `bike-packing`: what is seen through the wheels and the frame is ignored; so is the bicycle in frame 32, where it stays still.
+* `lady-running`: the channel logo is ignored.
 
 ## Source and licence
 
-The clips are sequences of the DAVIS 2017 dataset, taken from the TAP-Vid-DAVIS archive (Google DeepMind). Some
-come from YouTube (links in `sets.json`). The archive says "The videos are owned by the respective creators", and
-gives CC BY 4.0 for its point annotations only. The frames are therefore **not** in this repository:
-`python scripts/fetch_clips.py` downloads them to `data/clips/` (git-ignored). Credit: Pont-Tuset et al., *The 2017
-DAVIS Challenge on Video Object Segmentation*, 2017; Doersch et al., *TAP-Vid*, 2022.
+All clips but `hallway` are sequences of the DAVIS 2017 dataset. The `dev` clips are taken from the TAP-Vid-DAVIS archive (Google
+DeepMind), the `test` clips from the DAVIS archive. `dance-twirl`, `soapbox` and `stroller` were filmed by the DAVIS authors, who release
+their dataset under CC BY-NC 4.0. The others come from public video sites (links in `sets.json`) and keep the terms of their
+source page. The frames are therefore **not** in this repository: `python scripts/fetch_clips.py` downloads them to `data/clips/`
+(git-ignored). The outlines of the `test` clips are derived from the DAVIS masks (CC BY-NC 4.0, changed as described here).
+Credit: Pont-Tuset et al., *The 2017 DAVIS Challenge on Video Object Segmentation*, 2017; Doersch et al., *TAP-Vid*, 2022.
 
 Each clip was checked for cuts: the grey-level histograms of consecutive frames never correlate below 0.98,
 and six frames spread over each clip show one continuous scene.
@@ -27,18 +54,12 @@ and six frames spread over each clip show one continuous scene.
 
 Same values as `hallway/README.md` (0 static, 1 moving, 2 ambiguous, 3 ignored band around moving boundaries).
 
-1. Six evenly spaced frames per clip, chosen before looking at any result.
-2. For each frame t, frames t-6 and t+6 were aligned on t and compared by eye. Each object got M (moving),
-   A (ambiguous, barely moves) or S (static) in `<clip>/labels.json`, with a box from YOLO11m-seg or drawn by hand.
-3. SAM 2.1-B draws the outline from the box and points (`make_gt_clips.py`), then each outline was looked at.
+1. Six evenly spaced frames per clip, chosen before looking at any result. The `test` clips were chosen for their scene, camera
+   motion and size of the people; no method had been run on them.
+2. For each frame t, frames t-6 and t+6 were aligned on t and compared by eye. Each object got M (moving), A (ambiguous, ignored)
+   or S (static) in `<clip>/labels.json`.
+3. `dev`: SAM 2.1-B draws the outline from a box and points (`make_gt_clips.py`). `test`: the moving objects use the masks drawn by the DAVIS
+   annotators; SAM 2.1-B is only used for ignored people. Each outline was then looked at.
 
-Conventions that change the scores:
-
-* An object carried or ridden by a moving person counts as moving (the box in `loading`, the cart in `soapbox`).
-  In `hallway` only persons move.
-* Cast shadows count as static, as in `hallway`.
-* Seated or standing spectators count as static, although some move their head or hands a little.
-* `dance-twirl`: a few loose ribbons of the dress are outside the outline.
-* `lab-coat`: nothing is labelled moving, so it has no IoU. It measures the false positives on people who stand
-  still while the camera approaches.
-* The outlines come from a segmentation network, so methods that also use one are favoured on the boundary.
+The outlines of `dev` come from a segmentation network, so methods that also use one are favoured on the boundary. On the scored
+pixels they agree with the DAVIS masks at a mean IoU of 0.99 on `loading`, 0.96 on `dance-twirl`, 0.99 on `parkour` and 0.99 on `soapbox`.
