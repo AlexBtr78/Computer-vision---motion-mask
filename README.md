@@ -10,6 +10,9 @@ Status: **final**. Two complete solutions, measured on the same two ground truth
 | V4 without any network (strictly course tools + project ideas) | 0.09 | 1.2 % | `04_v4_finale.ipynb` |
 | **Free approach** - no constraint (RAFT flow, MAGSAC++ epipolar geometry, Depth Anything V2, YOLO11m-seg + ByteTrack) | 0.88 | 1.9 % | `05_approche_libre.ipynb` |
 | **multi** - evidence over several frames, bodies filled by line segments, no network | 0.29 | 5.7 % | log in `docs/multiframe_log.md` |
+| **V8** - as multi, and static points may lie at any depth (8-point epipolar lines), no network | 0.19* | 3.8 %* | log in `docs/v8_log.md` |
+
+\* Scored with the corrected hallway labels (plant and door), where multi gets 0.29 / 5.1 %. On the five development clips: V8 0.65 / 3.3 %, multi 0.47 / 13.1 %, V4 without network 0.37 / 8.1 %. Not yet tested on unseen clips.
 
 A variant of V4 without network takes its camera motion from a hand-written normalized 8-point algorithm (`--method 8point`, [`docs/rounds_8point.md`](docs/rounds_8point.md)): 1.7 % false positives instead of 3.9 % on the development clips at a similar IoU (0.47 / 0.42), without morphology or edge-closed regions.
 
@@ -79,6 +82,7 @@ V4 (final course-first version) and the free approach:
 python scripts/run_pipeline.py --method v4 --start 60 --end 330 --step 3 --memory 3
 python scripts/run_pipeline.py --method v4 --course --start 60 --end 330 --step 3   # no network
 python scripts/run_pipeline.py --method multi --start 60 --end 330 --step 3         # no network, whole bodies
+python scripts/run_pipeline.py --method v8 --start 60 --end 330 --step 3            # the same, and near static objects
 python scripts/run_pipeline.py --method free --start 60 --end 200 --step 3         # ~20 s per pair on CPU
 python scripts/eval_real.py --methods v1 v3 v4 v4-cours 8point multi free                      # annotated frames
 ```
