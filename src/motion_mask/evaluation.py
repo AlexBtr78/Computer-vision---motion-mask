@@ -249,15 +249,15 @@ def make_scene3d(base_gray: np.ndarray, texture_src: np.ndarray, sc: Scene3D):
 
 
 # ---------------------------------------------------------------------------
-# Real video: semi-manual ground truth (data/annotations/hallway)
+# Real videos: semi-manual ground truth (data/annotations/<clip>)
 # ---------------------------------------------------------------------------
-GT_DIR = Path(__file__).resolve().parents[2] / "data" / "annotations" / "hallway"
+ANNOTATIONS = Path(__file__).resolve().parents[2] / "data" / "annotations"
 
 
-def load_real_gt():
+def load_real_gt(clip: str = "hallway"):
     """{frame index: uint8 label map} (0 static, 1 moving, 2-3 ignored)."""
     return {int(p.stem.split("_")[1]): cv2.imread(str(p), cv2.IMREAD_GRAYSCALE)
-            for p in sorted(GT_DIR.glob("gt_*.png"))}
+            for p in sorted((ANNOTATIONS / clip).glob("gt_*.png"))}
 
 
 def real_scores(pred: np.ndarray, gt: np.ndarray) -> dict:

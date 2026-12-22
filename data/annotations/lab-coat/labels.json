@@ -1,0 +1,32 @@
+{
+ "12": [
+  {"label": "A", "what": "left person (hands and phone move a little)", "box": [239, 70, 303, 280]},
+  {"label": "S", "what": "middle person", "box": [290, 61, 348, 285]},
+  {"label": "S", "what": "right person", "box": [302, 54, 399, 288]}
+ ],
+ "18": [
+  {"label": "A", "what": "left person (hands and phone move a little)", "box": [207, 64, 295, 330]},
+  {"label": "S", "what": "middle person", "box": [275, 47, 353, 340]},
+  {"label": "S", "what": "right person", "box": [326, 40, 417, 339]}
+ ],
+ "23": [
+  {"label": "A", "what": "left person (hands and phone move a little)", "box": [177, 57, 284, 357]},
+  {"label": "S", "what": "middle person", "box": [260, 31, 354, 357]},
+  {"label": "S", "what": "right person", "box": [324, 22, 436, 357]}
+ ],
+ "29": [
+  {"label": "A", "what": "left person (hands and phone move a little)", "box": [121, 44, 246, 357]},
+  {"label": "S", "what": "middle person", "box": [229, 3, 358, 356]},
+  {"label": "S", "what": "right person", "box": [341, 1, 495, 356]}
+ ],
+ "34": [
+  {"label": "A", "what": "left person (hands and phone move a little)", "box": [44, 33, 218, 355]},
+  {"label": "S", "what": "middle person", "box": [180, 1, 384, 356]},
+  {"label": "S", "what": "right person", "box": [353, 1, 554, 355]}
+ ],
+ "40": [
+  {"label": "A", "what": "left person (hands and phone move a little)", "box": [46, 42, 247, 354]},
+  {"label": "S", "what": "middle person", "box": [175, 1, 420, 355]},
+  {"label": "S", "what": "right person", "box": [379, 0, 576, 355]}
+ ]
+}
