@@ -1,0 +1,37 @@
+{
+ "12": [
+  {"label": "A", "what": "person in grey shirt", "box": [210, 22, 343, 350]},
+  {"label": "M", "what": "person carrying the box", "box": [342, 25, 587, 354]},
+  {"label": "M", "what": "carried box", "box": [307, 115, 455, 215], "points": [[335, 150], [400, 140], [430, 195]]}
+ ],
+ "18": [
+  {"label": "A", "what": "person in grey shirt", "box": [228, 0, 352, 314]},
+  {"label": "M", "what": "person carrying the box", "box": [367, 1, 621, 354]},
+  {"label": "M", "what": "carried box", "box": [300, 95, 480, 190], "points": [[325, 120], [360, 130], [440, 165]]}
+ ],
+ "24": [
+  {"label": "M", "what": "person in grey shirt", "box": [239, 1, 358, 285], "points": [[290, 40], [325, 45], [310, 230]]},
+  {"label": "M", "what": "person carrying the box", "box": [400, 1, 621, 353]},
+  {"label": "M", "what": "carried box", "box": [278, 80, 535, 202], "points": [[340, 105], [400, 120], [480, 125], [380, 180]]}
+ ],
+ "31": [
+  {"label": "M", "what": "person in grey shirt", "box": [253, 0, 364, 284], "points": [[290, 60], [310, 80], [335, 230]]},
+  {"label": "M", "what": "person carrying the box", "box": [368, 1, 567, 356]},
+  {"label": "M", "what": "carried box", "box": [225, 92, 495, 210], "points": [[325, 115], [420, 145], [300, 180]]}
+ ],
+ "37": [
+  {"label": "M", "what": "person in grey shirt", "box": [278, 10, 391, 318], "points": [[300, 90], [335, 75], [320, 240]]},
+  {"label": "M", "what": "person carrying the box", "box": [304, 16, 510, 355]},
+  {"label": "M", "what": "carried box", "box": [195, 125, 422, 240], "points": [[255, 150], [360, 180], [270, 205]]},
+  {"label": "A", "what": "far person", "box": [0, 66, 34, 142]},
+  {"label": "A", "what": "far person", "box": [0, 95, 12, 151]}
+ ],
+ "43": [
+  {"label": "M", "what": "person in grey shirt (head)", "box": [352, 27, 399, 84], "points": [[380, 55]]},
+  {"label": "M", "what": "person in grey shirt (legs)", "box": [310, 250, 350, 330], "points": [[330, 290]]},
+  {"label": "M", "what": "person carrying the box", "box": [228, 44, 475, 355]},
+  {"label": "M", "what": "carried box", "box": [155, 190, 360, 270], "points": [[180, 220], [215, 225], [320, 225]]},
+  {"label": "A", "what": "far person", "box": [0, 91, 40, 167]},
+  {"label": "A", "what": "far person", "box": [18, 92, 56, 158]}
+ ]
+}
