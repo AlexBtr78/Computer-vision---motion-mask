@@ -1,0 +1,137 @@
+# Computer-vision---motion-mask
+
+Creating a mask to separate moving objects from static objects, in video taken with a moving monocular camera.
+
+Status: **final**. Two complete solutions, measured on the same two ground truths (18 annotated frames of the real video, and synthetic scenes with relief):
+
+| | real video: IoU | real video: false positives | notebook |
+|---|---|---|---|
+| **V4** - course-first chain (blocks/lines registration without RANSAC, plane + parallax, rigid lines, YOLO instances) | 0.84 | 3.1 % | `04_v4_finale.ipynb` |
+| V4 without any network (strictly course tools + project ideas) | 0.09 | 1.2 % | `04_v4_finale.ipynb` |
+| **Free approach** - no constraint (RAFT flow, MAGSAC++ epipolar geometry, Depth Anything V2, YOLO11m-seg + ByteTrack) | 0.88 | 1.9 % | `05_approche_libre.ipynb` |
+
+Earlier versions are kept for comparison: v1 (OpenCV Lucas-Kanade + RANSAC + Farneback, notebook 01), v2 (course chain + project ideas, notebook 02), v3 (relief, moving blocks, instances, notebook 03). Developed for the *Scene Geometry I & II* course; [`docs/course_vs_external.md`](docs/course_vs_external.md) says which parts come from the course and which from external sources.
+
+## Layout
+
+```
+data/raw/            input videos, named <scene>_<camera>_<duration>.mp4
+src/motion_mask/     v1: registration.py, flow.py, pipeline.py
+                     course chain: edges.py, lines.py (Hough), incidence.py (H from constraints),
+                     blocks.py, registration_course.py, mask_course.py, temporal.py,
+                     pipeline_course.py
+                     v3: relief.py (parallax, epipole), segmentation.py (YOLO, optional),
+                     pipeline_v3.py; v4: pipeline_v4.py
+                     evaluation.py (synthetic ground truth, planar and with relief; real-video scores)
+src/motion_free/     the free approach: flow.py (RAFT), ego.py (F / H by MAGSAC++),
+                     depth.py (Depth Anything V2), objects.py (YOLO11m-seg + ByteTrack), pipeline.py
+scripts/             run_pipeline.py (command line), benchmark.py (synthetic benchmarks),
+                     eval_real.py (scores on the annotated frames)
+notebooks/           01_step_by_step.ipynb (v1, one frame pair), 02_course_vs_external.ipynb (v1 vs v2),
+                     03_relief_fusion_objects.ipynb (v3), 04_v4_finale.ipynb (V4, full write-up),
+                     05_approche_libre.ipynb (free approach); builders/ regenerate their cells
+data/annotations/    hallway/: real-video ground truth (18 frames, how it was made in its README)
+data/synthetic/      person_sprite.png (real person cut-out used by the relief benchmark)
+models/              segmentation weights, downloaded on first use (git-ignored)
+docs/                notes (course vs external resources)
+outputs/             generated results (git-ignored)
+```
+
+## Setup
+
+```bash
+pip install -r requirements.txt
+pip install ultralytics lap  # optional: object instances for v3/v4 (pulls PyTorch, ~1-2 GB)
+pip install -r requirements-free.txt   # free approach only: RAFT, Depth Anything V2 (read the file first)
+```
+
+Warning: `ptlflow` pulls `opencv-python-headless` and `opencv-contrib-python` 5.x, which overwrite the `cv2` folder of `opencv-python` 4.13 and give a mixed install (results change slightly). `requirements-free.txt` gives the three commands that restore a single OpenCV.
+
+Without `ultralytics`, v3 runs without object instances (same as `--no-instances`). The YOLO11-seg weights (~6 MB) are downloaded from GitHub into `models/` on first use.
+
+## Usage
+
+```bash
+# quick test on the first 5 seconds
+python scripts/run_pipeline.py data/raw/indoor_hallway_handheld_30s.mp4 --start 0 --end 150
+
+# whole video (~3 min on a laptop CPU), plus lossless PNG masks
+python scripts/run_pipeline.py data/raw/indoor_hallway_handheld_30s.mp4 --save-pngs
+```
+
+Course-only chain (no RANSAC, no optical flow), with optional temporal smoothing:
+
+```bash
+python scripts/run_pipeline.py --method course --start 70 --end 100 --step 3 --smooth 2
+python scripts/benchmark.py --which planar   # planar synthetic ground truth -> outputs/benchmark.csv
+```
+
+V4 (final course-first version) and the free approach:
+
+```bash
+python scripts/run_pipeline.py --method v4 --start 60 --end 330 --step 3 --memory 3
+python scripts/run_pipeline.py --method v4 --course --start 60 --end 330 --step 3   # no network
+python scripts/run_pipeline.py --method free --start 60 --end 200 --step 3         # ~20 s per pair on CPU
+python scripts/eval_real.py --methods v1 v3 v4 v4-cours free                      # annotated frames
+```
+
+v3 (relief + moving blocks + objects + memory), and its benchmark on scenes with relief:
+
+```bash
+python scripts/run_pipeline.py --method v3 --start 60 --end 330 --step 3 --memory 3
+python scripts/benchmark.py --which relief   # -> outputs/benchmark3d.csv
+```
+
+Useful options: `--step N` (compare frame k with k+N), `--resid-thresh` (px, motion threshold),
+`--matcher lk|sift|orb`, `--width` (working resolution), `--no-refine`.
+
+Outputs, in `outputs/<video name>/`:
+
+| file | content |
+|------|---------|
+| `mask.mp4` | binary mask (white = moving), same size as the video. Mask k is computed from the pair (k, k+step) and lives on the pixel grid of frame k. |
+| `viz.mp4` | 2x2 mosaic: pixel flow arrows / camera-induced flow / independent-motion flow / mask overlay |
+| `stats.csv` | per pair: selected model, matches, inliers, RMS reprojection error, mask ratio |
+| `masks/` | PNG masks (with `--save-pngs`) |
+
+## Notebook: understand each step
+
+`notebooks/01_step_by_step.ipynb` runs the pipeline on a single frame pair, one idea per section, each tagged **Course** (Scene Geometry I / II) or **External**. Results are already saved in the file, so it can be read on GitHub without running anything. To run it: `pip install -r requirements.txt`, then `jupyter notebook notebooks/01_step_by_step.ipynb`.
+
+`notebooks/02_course_vs_external.ipynb` compares the two chains (external + course vs course-only + project ideas) on one real pair and on synthetic sequences with known `H` and masks. Main findings: lines give the most accurate `H`; the course-only mask has few false positives but only keeps the parts that really move; the convex-hull prior and temporal voting do not generalise to the real (non-planar) video.
+
+`notebooks/03_relief_fusion_objects.ipynb` adds v3 step by step. On scenes with relief (synthetic, known truth): course registration 0.26-0.33 px vs 1-7 px for LK+RANSAC; epipole within 1-2.6 deg (OpenCV fundamental matrix: 4.8-10 deg); static poles wrongly marked drop from 67-95 % (v2) to 2-8 %; mask IoU 0.60-0.84 vs 0.00-0.61 for v1. Limits: a motion along the epipolar lines is invisible with two frames; on the hallway video the relief compensation rarely activates (the off-plane structures are textureless lines), and object instances come from an external network.
+
+Easy segment of `indoor_hallway_handheld_30s.mp4`: frames ~70 to ~110 (slow camera, one person moving). From frame ~112 the camera pans fast and the registration becomes fragile.
+
+## Method (v1)
+
+1. Track corners between frames A and B (Lucas-Kanade, forward-backward check).
+2. Fit similarity, affine and projective models with RANSAC; keep the simplest adequate one -> `H`.
+3. Warp B onto A's pixel grid with `H`. Static pixels now have ~zero flow.
+4. Dense flow between A and the registered B = independent motion. Threshold, clean (opening, closing, hole filling) -> binary mask.
+5. Total pixel flow = `H(x + residual flow) - x` (used for the visualisation).
+6. Refinement: re-fit `H` ignoring the detected moving regions, repeat step 3-4.
+
+## Method (V4, final course-first version)
+
+v3 below, plus: rigid straight structures (door frames, poles) explained by a normal shift of their Hough line (`relief.static_line_band`); epipole first on the background blocks and, as a fallback, on all blocks (static objects agree with the background, movers are outvoted; accepted only with real background parallax); no instance taken from a pair whose registration failed; only classes that can move are completed into whole objects. Every choice, and what was tried and rejected, is measured in notebook 04.
+
+## Method (free approach)
+
+RAFT flow both ways (forward-backward check; the frame gap adapts: 1 on fast pans, 6 when the camera is almost still) -> fundamental matrix by MAGSAC++ on all reliable pixels, homography when the background shows no parallax -> per-pixel Sampson distance, plus a depth-consistency test (parallax along the epipolar line ~ affine in the Depth Anything disparity) for motion along epipolar lines -> per tracked object, share of violating pixels, smoothed with hysteresis -> mask = moving objects (whole) + strong non-object blobs. Notebook 05.
+
+## Method (v3)
+
+1. Register with the course chain (blocks -> lines), with a wider block search if it fails.
+2. Detect object instances (optional network). Blocks outside the objects give residuals after `H`; their lines meet at the epipole (found like a vanishing point). Used only if at least 40 blocks agree.
+3. Difference after registration, searched along each pixel's epipolar line (relief is not motion) -> seeds.
+4. Moving blocks: residual off the epipolar line (or > 2 px without epipole), confirmed by the difference.
+5. Evidence = seeds + moving blocks (+ Farneback flow with `--flow`) -> cells cut by permissive edges.
+6. An instance carrying enough evidence (>= 6 % of its area) is taken whole. With `--memory K`, an instance that was moving in the last K pairs stays moving.
+
+## Known limitations
+
+* A single homography is exact only for planar scenes or a purely rotating camera: static structures off the dominant plane (door frames, furniture) leave parallax residuals -> false positives. v3 compensates them when the epipole can be measured (textured off-plane structures); with two frames, motion along an epipolar line stays indistinguishable from depth.
+* Plain-coloured moving bodies have no texture, so their flow is only measurable on the outline; holes are filled by morphology, which is not always enough.
+* Big foreground objects can pull the registration; the refinement step mitigates this but does not remove it.
