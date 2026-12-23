@@ -134,7 +134,8 @@ def register_lines(gray_a, gray_b, H_init: np.ndarray | None = None,
     name, Hf, rms, inl, comp = _fit_hierarchy(X, L, groups, len(pairs), H, shape, (3.0, 2.0, 1.5), w0,
                                               min_lines, tol_models)
     ok = bool(inl.sum() >= min_lines and _orientation_ok(L, groups, inl.astype(float)))
-    info.update(pairs=pairs, inlier_lines=np.nonzero(inl)[0], model_rms={m: comp[m][1] for m in MODELS})
+    info.update(pairs=pairs, inlier_lines=np.nonzero(inl)[0], model_rms={m: comp[m][1] for m in MODELS},
+                fits={m: comp[m][0] for m in MODELS})
     if not ok:
         return Registration(np.eye(3), "identity", len(pairs), int(inl.sum()), rms, False, info=info)
     return Registration(Hf, name, len(pairs), int(inl.sum()), rms, True, info=info)
@@ -173,9 +174,11 @@ def register_blocks(gray_a, gray_b, block: int = 8, levels: int = 3, search: int
 
     name, Hf, rms, inl, comp = _fit_hierarchy(X, L, groups, N, H0, shape, (10.0, 5.0, 3.0, 2.0, 1.5, 1.0), w0,
                                               min_blocks, tol_models)
+    info["fits"] = {m: comp[m][0] for m in MODELS}
     if inl.sum() < min_blocks:
         return _fail(N, info)
-    info.update(inlier_blocks=inl, block_centers=C, block_disp=D, model_rms={m: comp[m][1] for m in MODELS})
+    info.update(inlier_blocks=inl, block_centers=C, block_disp=D, model_rms={m: comp[m][1] for m in MODELS},
+                fits={m: comp[m][0] for m in MODELS})
     return Registration(Hf, name, N, int(inl.sum()), rms, True,
                         C[inl], (C + D)[inl], info=info)
 

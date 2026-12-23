@@ -32,6 +32,8 @@ Two complete solutions, measured on the same two ground truths (18 annotated fra
 | V4 without any network (strictly course tools + project ideas) | 0.09 | 1.2 % | `04_v4_finale.ipynb` |
 | **Free approach** - no constraint (RAFT flow, MAGSAC++ epipolar geometry, Depth Anything V2, YOLO11m-seg + ByteTrack) | 0.88 | 1.9 % | `05_approche_libre.ipynb` |
 
+A variant of V4 without network takes its camera motion from a hand-written normalized 8-point algorithm (`--method 8point`, [`docs/rounds_8point.md`](docs/rounds_8point.md)): 2.4 % false positives instead of 8.1 % on the development clips at the same IoU (0.37), without morphology or edge-closed regions.
+
 Earlier versions are kept for comparison: v1 (OpenCV Lucas-Kanade + RANSAC + Farneback, notebook 01), v2 (course chain + project ideas, notebook 02), v3 (relief, moving blocks, instances, notebook 03). Developed for the *Scene Geometry I & II* course; [`docs/course_vs_external.md`](docs/course_vs_external.md) says which parts come from the course and which from external sources.
 
 ## Layout
@@ -48,6 +50,7 @@ src/motion_mask/     v1: registration.py, flow.py, pipeline.py
                      pipeline_course.py
                      v3: relief.py (parallax, epipole), segmentation.py (YOLO, optional),
                      pipeline_v3.py; v4: pipeline_v4.py
+                     8point: fundamental.py (normalized 8-point), pipeline_epipolar.py
                      evaluation.py (synthetic ground truth, planar and with relief; real-video scores)
 src/motion_free/     the free approach: flow.py (RAFT), ego.py (F / H by MAGSAC++),
                      depth.py (Depth Anything V2), objects.py (YOLO11m-seg + ByteTrack), pipeline.py
@@ -110,6 +113,14 @@ Development and test clips (see [`data/annotations/README.md`](data/annotations/
 python scripts/fetch_clips.py --set dev             # 1.6 GB download, once (--set test: 0.8 GB)
 python scripts/eval_real.py --set dev               # use this while improving a method
 python scripts/eval_real.py --set test --final      # final score, never to choose a setting
+```
+
+V4 without network, camera motion by the 8-point algorithm:
+
+```bash
+python scripts/run_pipeline.py --method 8point --start 60 --end 330 --step 3
+python scripts/benchmark_fundamental.py            # outlier steps on synthetic points
+python scripts/ablate_epipolar.py --set hallway dev   # each change alone (~4 min)
 ```
 
 v3 (relief + moving blocks + objects + memory), and its benchmark on scenes with relief:

@@ -70,7 +70,8 @@ class SeedResult:
 def seeds_from_difference(gray_a, gray_b, H, mp: MaskParams, edges_a: EdgeMap | None = None,
                           parallax=None) -> SeedResult:
     """parallax: optional (epipole e, s_max): the difference is also searched along the epipolar
-    line of each pixel (relief.parallax_difference) and the smaller value is kept."""
+    line of each pixel (relief.parallax_difference) and the smaller value is kept.  A function
+    offset -> difference image is accepted too (pipeline_epipolar.py: lines from F)."""
     h, w = gray_a.shape
     _, valid = homography_flow(H, (h, w))
     valid = cv2.erode(valid.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
@@ -90,7 +91,9 @@ def seeds_from_difference(gray_a, gray_b, H, mp: MaskParams, edges_a: EdgeMap | 
                     continue
                 D = np.minimum(D, np.abs(a - pad[t + dy:t + dy + h, t + dx:t + dx + w]))
     D = cv2.GaussianBlur(D, (0, 0), mp.smooth_sigma)
-    if parallax is not None:
+    if callable(parallax):
+        D = np.minimum(D, parallax(off))
+    elif parallax is not None:
         from .relief import parallax_difference
         e, s_max = parallax
         D_par, _ = parallax_difference(gray_a, gray_b, H, e, s_max, smooth_sigma=mp.smooth_sigma, offset=off)

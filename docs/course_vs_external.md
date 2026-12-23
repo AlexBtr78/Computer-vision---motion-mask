@@ -64,6 +64,10 @@ Findings (notebook 03, `scripts/benchmark.py --which relief`): course epipole 1-
 
 Findings (notebook 04): real video IoU 0.84, false positives 3.1 % of static pixels (v3: 0.75 / 6.2 %); without the network (v4-cours) 0.09 / 1.2 %.
 
+## 8-point camera motion (`--method 8point`)
+
+The normalized 8-point algorithm (`fundamental.py`) is on the slides of Lecture 5. What is and is not from the course, step by step: [`rounds_8point.md`](rounds_8point.md).
+
 ## Free approach (`src/motion_free`, notebook 05) - no course constraint
 
 Everything here is external: RAFT optical flow (ptlflow, weights from GitHub), fundamental matrix and homography by MAGSAC++ (OpenCV), Sampson distance, Depth Anything V2 Small (Hugging Face transformers), YOLO11m-seg + ByteTrack (Ultralytics). Real video: IoU 0.88, false positives 1.9 %.

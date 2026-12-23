@@ -52,11 +52,12 @@ def _nms(mag: np.ndarray, gx: np.ndarray, gy: np.ndarray) -> np.ndarray:
 
 
 def detect_edges(gray: np.ndarray, sigma: float = 1.4, low: float = 0.25,
-                 high: float = 0.5, min_mag: float = 2.0) -> EdgeMap:
+                 high: float = 0.5, min_mag: float = 2.0, hysteresis: bool = True) -> EdgeMap:
     """Edge map with thresholds relative to the 98th percentile of the gradient magnitude.
 
     low / high: fractions of that percentile (hysteresis); min_mag: absolute floor
     in grey levels per pixel so that noise in flat images is not promoted to edges.
+    hysteresis=False: strong pixels only, without the connected components of the weak ones.
     """
     gx, gy, mag = gradient(gray, sigma)
     ref = max(float(np.percentile(mag, 98)), 1e-3)
@@ -65,6 +66,9 @@ def detect_edges(gray: np.ndarray, sigma: float = 1.4, low: float = 0.25,
 
     thin = _nms(mag, gx, gy)
     strong = thin & (mag >= t_hi)
+    phi = np.arctan2(gy, gx).astype(np.float32) % (2 * np.pi)
+    if not hysteresis:
+        return EdgeMap(mag.astype(np.float32), phi, strong)
     weak = thin & (mag >= t_lo)
 
     n, lab = cv2.connectedComponents(weak.astype(np.uint8), connectivity=8)
@@ -72,6 +76,4 @@ def detect_edges(gray: np.ndarray, sigma: float = 1.4, low: float = 0.25,
     keep[np.unique(lab[strong])] = True
     keep[0] = False
     edges = keep[lab]
-
-    phi = np.arctan2(gy, gx).astype(np.float32) % (2 * np.pi)
     return EdgeMap(mag.astype(np.float32), phi, edges)
