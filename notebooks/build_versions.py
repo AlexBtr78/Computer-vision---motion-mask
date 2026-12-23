@@ -1,7 +1,7 @@
-"""Write the notebooks that explain V6 to V9, and run them.
+"""Write the notebooks that explain V6 to V10, and run them.
 
     python notebooks/build_versions.py            # all
-    python notebooks/build_versions.py v9         # one
+    python notebooks/build_versions.py v10        # one
 
 Needs nbformat, nbclient, ipykernel and matplotlib.  Only frames of the hallway video are shown."""
 import sys
@@ -311,6 +311,104 @@ for clip in all_rows:
 - **Not solved:** most of the moving pixels of the hallway are still missed. Plain dark clothes during a fast pan (frames 460, 500), the crouching person (780) and the lifted plant (840) stay out of the mask.
 - **Outline:** still loose where a body stands before a plain wall, because the pixel comparison sees no difference there.
 - **Cost of the votes:** they use the whole track, so the video must be read before the first mask. V9 does not run live.
+- **Validation:** the unseen test clips have not been used. These scores are development scores."""])
+
+
+NB["v10"] = ("10_v10_static_scene.ipynb", [
+"""# V10: a point moves if no static 3D scene explains it
+
+**Goal.** Judge the points better than V9, with the geometry of the course. In the hallway, V9 would reach an IoU of 0.55 instead of 0.26 if every followed point were judged correctly.
+
+**Idea.** The still part of the video is one 3D scene seen by a moving camera. We rebuild this scene from nine frames. What it cannot explain is moving.
+
+| Step | Where it comes from |
+|---|---|
+| Points followed, votes over pairs of frames | as V9 |
+| First camera from F, normalized 8-point | course, Lesson 5 p. 22-31 |
+| Triangulation by smallest reprojection error | course, Lesson 5 p. 5-7 |
+| 3 x 4 camera matrices, Levenberg-Marquardt | course, CV4 p. 6-16 and p. 48 |
+| RANSAC, Tukey weights | documented methods for "reject outliers", Scene geometry I p. 38 |
+| Long straight lines by Hough | course, Scene geometry I p. 12-13; their use here is our own rule |
+| Unchanged texture (normalized cross-correlation) | documented measure for "find matches"; own use |
+| Filling by segments that cross no static block | course formula, own use |
+
+No slide asks for whole bodies or outlines. All the rounds, failures included: `docs/v10_log.md`.""",
+SETUP + '''
+from motion_mask import scene as S, pipeline_v10 as M
+VERSION, T, STEP = "v10", 220, 3
+v = M.V10(gray, frames.n, STEP)         # reads the whole video once
+ids, x = v.tracks[T]
+print(f"{len(x)} points in frame {T}")''',
+"""## 1. What belongs to the building?
+
+People can cover most of the image, and a scene fitted on them would call the walls moving. Long straight lines belong to buildings, not to people. The points on such lines weigh ten times more in the fit.""",
+'''line = S.on_long_line(gray(T), x, v.p.scene.line_px)
+def dots(t, x, moving):
+    im = frames(t)[0] // 2
+    for q, m in zip(x, moving):
+        cv2.circle(im, tuple(int(c) for c in q), 3, (0, 0, 255) if m else (255, 130, 0), -1)
+    return im
+show([frames(T)[0], dots(T, x, ~line)], [f"frame {T}", "blue: on a long straight line, trusted as static at the start"])
+source(S.on_long_line)''',
+"""## 2. One 3D scene for nine frames
+
+Frame T is compared with the frames 3, 6, 12 and 21 before and after it. Each point $q$ keeps one inverse depth $\\\\rho$, and frame $j$ sees it at
+
+$$x_j \\\\sim M_j\\\\,q + \\\\rho\\\\,t_j$$
+
+1. F between frame T and a close frame gives the first camera $[M \\\\mid t]$.
+2. Triangulation gives the depth of each point.
+3. The other frames are added one after the other.
+4. Cameras and depths are refined together by least squares.
+
+The error left on a point, in pixels, is the distance between where the scene puts it and where it was followed.""",
+'''tensor = S.texture_tensor(gray(T), x)
+trust = np.where(line, 1.0, v.p.scene.off_line)
+with_depth, flat = (S.StaticScene(v.tracks, T, tensor, gray(T).shape, v.p.scene, trust, depth=d).solve() for d in (True, False))
+print("frames compared:", [int(g) for g in with_depth.gap])
+print("median error of the points on lines, px:", np.round(np.nanmedian(with_depth.error[:, line], axis=1), 2))
+source(S.StaticScene.triangulate, S.StaticScene.refine)''',
+"""## 3. With depth and without
+
+A person who moves slowly can pass for a near static object: a wrong depth then hides the motion. So the same frames are also explained without depth, by homographies only. The two errors, each divided by the normal error of the scene, are combined by their geometric mean.
+
+Every scene is then estimated a second time, with less weight on the points that the first pass found moving. Without it, the lifted plant at the end of the video, which fills the view, passes for the static scene.""",
+'''def rms(e):
+    return np.sqrt(np.nanmean(np.minimum(e, 20) ** 2, axis=0))
+import warnings; warnings.filterwarnings("ignore", "Mean of empty slice")
+_, both, _ = S.window_votes(v.tracks, T, gray(T), v.p.scene)
+show([dots(T, x, rms(with_depth.error) > 3), dots(T, x, rms(flat.error) > 3), dots(T, x, both > v.p.scene_error), dots(T, x, v.moving[ids] > v.p.moving_point)],
+     ["error with depth above 3 px", "error without depth above 3 px", "both combined, this window only", "final: all windows and V9's votes"])
+source(S.window_votes)''',
+"""## 4. Pixels: shadows are not objects
+
+A shadow darkens the ground, but the texture of the ground does not move. The normalized cross-correlation compares the texture and ignores brightness and contrast. Where it is above 0.7 in two of the compared frames, the block is static.""",
+'''level = M.texture_level(gray(T), v.p)
+ev, _, used = v.pixel_evidence(T, level)
+same = v.same_texture(T, used, level.shape)
+show([paint(frames(T)[0], blocks(ev, v.p.block)), paint(frames(T)[0], blocks(same, v.p.block), (255, 130, 0))],
+     ["pixel evidence, as V9", "blue: same texture, so static"])
+source(M.correlation)''',
+"""## 5. Fill the bodies
+
+Plain clothes give neither points nor pixel differences. A block is inside a body if segments $r = (1-\\\\lambda)p + \\\\lambda q$ between two moving blocks cross it in two directions out of four. The segments may be long, but **they cross no static block**, so they stop at the wall behind the body when the wall has some texture.""",
+'''r = v.mask(T)
+show([frames(T)[0], judged(T, r.mask)], [f"frame {T}", "mask (green found, yellow missed, red wrong)"])
+source(M.clear_segments, M.V10.mask)''',
+RESULTS_TEXT, RESULTS, SHOW,
+"""## Compared with V9""",
+'''rows9 = {clip: V.evaluate("v9", clip)[0] for clip in all_rows}
+print(f"{'':12s}{'IoU V9':>8s}{'V10':>6s}{'missed % V9':>14s}{'V10':>5s}{'wrong % V9':>13s}{'V10':>6s}")
+for clip in all_rows:
+    a, b = rows9[clip], all_rows[clip]
+    print(f"{clip:12s}{V.mean(a, 'iou'):8.2f}{V.mean(b, 'iou'):6.2f}{100 * (1 - V.mean(a, 'recall')):14.0f}{100 * (1 - V.mean(b, 'recall')):5.0f}"
+          f"{V.mean(a, 'fp_static'):13.1f}{V.mean(b, 'fp_static'):6.1f}")''',
+"""## Conclusion
+
+- **Better:** the overlap rises on every video with motion, fewer moving pixels are missed on average, and most of the lifted plant is now found. The filling brings the most, then the 3D scene.
+- **Not solved:** most of the moving pixels of the hallway are still missed. People who stand almost still, and plain dark clothes during a fast pan, give no evidence that the course tools can read.
+- **Outline:** still not exact. Shadows on ground without texture and the background between the limbs stay in the mask.
+- **Cost:** 0.25 to 0.65 s per frame pair on 4 cores, against 0.2 to 0.5 s for V9. The video is read before the first mask.
 - **Validation:** the unseen test clips have not been used. These scores are development scores."""])
 
 

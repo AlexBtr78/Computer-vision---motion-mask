@@ -102,15 +102,14 @@ class V10(V9):
 
     def __init__(self, frame, n: int, step: int = 3, p: V10Params | None = None):
         super().__init__(frame, n, step, p or V10Params())
-        self.error, self.windows = scene_votes(self.tracks, frame, self.p.scene, self.pool)
+        self.error = scene_votes(self.tracks, frame, self.p.scene)
         self.moving = self.judge()
 
     def judge(self):
         """Per track: 0 static, 0.4 (moving_point) and above moving, nan unknown."""
         p = self.p
         votes = np.where(self.total > 0.3, self.move / np.maximum(self.total, 1e-9), np.nan)
-        e = np.where(self.windows > 1e-4, self.error / np.maximum(self.windows, 1e-12), np.nan)
-        scene = np.clip(e / p.scene_error * p.moving_point, 0, 1)
+        scene = np.clip(self.error / p.scene_error * p.moving_point, 0, 1)
         both = p.scene_share * scene + (1 - p.scene_share) * votes
         return np.where(np.isnan(votes), scene, np.where(np.isnan(scene), votes, both))
 

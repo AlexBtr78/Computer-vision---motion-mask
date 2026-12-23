@@ -20,14 +20,21 @@ The error left on a point, in pixels, says how far it is from being static.  Two
     depth (homographies only), and the two errors are combined by their geometric mean.
 
 What is static at the start?  Nothing says so in the images, and people can cover most of them.  Long
-straight lines (Hough) belong to buildings, not to people: their points weigh ten times more.
+straight lines (Hough) belong to buildings, not to people: their points weigh ten times more.  Then every
+scene is estimated a second time, with less weight on the points that the first pass found moving.
 
 Course: pinhole camera and camera matrix, triangulation, epipolar geometry and normalized 8-point
 algorithm, Newton and Levenberg-Marquardt, Hough lines, RANSAC and Tukey.  Own rules: the window, the
 weight of the lines, the geometric mean, the votes."""
 from __future__ import annotations
 
+import os
+import sys
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
+from multiprocessing import get_context
+from types import ModuleType
 
 import cv2
 import numpy as np
@@ -46,7 +53,11 @@ class SceneParams:
     prior: float = 0.3                # pull of the inverse depths towards 1, px
     max_rho: float = 6.0
     line_px: int = 90                 # shortest straight line that marks a building
-    off_line: float = 0.1             # weight of a point that is not on such a line
+    off_line: float = 0.1             # weight of a point that is not on such a line, first pass
+    off_line_again: float = 0.3       # second pass, times its weight from the first one ...
+    sure: tuple = (0.9, 2.0)          # ... 1 below the first error, 0 above the second (normal errors)
+    passes: int = 2
+    processes: int = 4                # 0: no other process
     cap: float = 4.0                  # largest error of a point in one window, in normal errors
 
 
@@ -86,8 +97,9 @@ def weighted_median(s, w):
 class StaticScene:
     """Fit with solve(); then error is (frames, points) in px, nan where a point is not seen."""
 
-    def __init__(self, tracks, t, S, size, p: SceneParams, trust=None, depth: bool = True):
+    def __init__(self, tracks, t, S, size, p: SceneParams, trust=None, depth: bool = True, rotations=None):
         self.p, self.depth_used = p, depth
+        self.rotations = {} if rotations is None else rotations      # may be shared: they do not use the depth
         self.f = p.focal * size[1]
         self.ids, x = tracks[t]
         self.n = n = len(self.ids)
@@ -259,7 +271,9 @@ class StaticScene:
         for ring in self.p.rings:
             new = [k for k in range(self.m) if abs(self.gap[k]) == ring]
             for k in new:
-                first = (self.rotation(k, I), np.zeros(3))
+                if k not in self.rotations:
+                    self.rotations[k] = self.rotation(k, I)
+                first = (self.rotations[k], np.zeros(3))
                 if not K:
                     best = self.explained(k, I, *first, rho, self.depth_used)
                     if self.depth_used:
@@ -288,16 +302,35 @@ class StaticScene:
         return self
 
 
-def window_votes(tracks, t, gray, p: SceneParams):
+def nearby_mean(x, s, k: int = 8, sigma: float = 15.0, far: float = 40.0):
+    """Mean over the nearest points, weighted by distance."""
+    d = np.linalg.norm(x[:, None] - x[None], axis=2)
+    i = np.argpartition(d, k, axis=1)[:, :k + 1]
+    near = np.take_along_axis(d, i, 1)
+    w = (near < far) * np.exp(-(near / sigma) ** 2)
+    return (w * s[i]).sum(1) / w.sum(1)
+
+
+def trust_of(x, gray, p: SceneParams, errors=None):
+    """Weight of each point x of the frame in the fit.  errors: of these points, from the pass before."""
+    line = on_long_line(gray, x, p.line_px)
+    if errors is None:
+        return np.where(line, 1.0, p.off_line)
+    known = np.nan_to_num(errors, nan=1.7)
+    static = np.clip((p.sure[1] - nearby_mean(x, known)) / (p.sure[1] - p.sure[0]), 0.02, 1)
+    return static * np.where(line, 1.0, p.off_line_again)
+
+
+def window_votes(tracks, t, gray, p: SceneParams, errors=None):
     """(track numbers, error in units of the normal error, weight) of the points of frame t."""
     ids, x = tracks[t]
     if len(ids) < 40:
         return None
     S = texture_tensor(gray, x)
-    trust = np.where(on_long_line(gray, x, p.line_px), 1.0, p.off_line)
-    E = []
+    trust = trust_of(x, gray, p, errors)
+    E, rotations = [], {}
     for depth in (True, False):
-        s = StaticScene(tracks, t, S, gray.shape, p, trust, depth)
+        s = StaticScene(tracks, t, S, gray.shape, p, trust, depth, rotations)
         if not s.usable:
             return None
         E.append(s.solve().error)
@@ -312,13 +345,46 @@ def window_votes(tracks, t, gray, p: SceneParams):
     return ids, np.minimum(np.sqrt(z), p.cap), V.sum(0) * quality ** 3
 
 
-def scene_votes(tracks, frame, p: SceneParams, pool):
-    """(sum of weighted errors, sum of weights) per track, over all the windows."""
+def _job(a):
+    return window_votes(*a)
+
+
+@contextmanager
+def _workers(n: int):
+    """Processes rather than threads: the many small matrix products hold Python's lock.  One thread each.
+
+    A new process normally runs the calling script again, which never ends if that script has no
+    `if __name__ == "__main__"`.  The workers only need this module, so the script is hidden from them."""
+    names = ("OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "OMP_NUM_THREADS")
+    before = {k: os.environ.get(k) for k in names}
+    os.environ.update({k: "1" for k in names})            # read by the new processes when they start
+    script, sys.modules["__main__"] = sys.modules["__main__"], ModuleType("__main__")
+    try:
+        with ProcessPoolExecutor(n, get_context("spawn"), initializer=cv2.setNumThreads, initargs=(1,)) as pool:
+            yield pool
+    finally:
+        sys.modules["__main__"] = script
+        for k, v in before.items():
+            os.environ.pop(k) if v is None else os.environ.update({k: v})
+
+
+def scene_votes(tracks, frame, p: SceneParams):
+    """Per track: mean error over all the windows, in normal errors, nan where unknown."""
     n = 1 + max((int(t[0].max()) for t in tracks if len(t[0])), default=0)
-    error, total = np.zeros(n), np.zeros(n)
-    jobs = list(range(0, len(tracks), p.every))
-    for r in pool.map(lambda t: window_votes(tracks, t, frame(t), p), jobs):
-        if r is not None:
-            error[r[0]] += r[2] * r[1]
-            total[r[0]] += r[2]
-    return error, total
+    reach, nobody = max(p.rings), (np.zeros(0, int), np.zeros((0, 2), np.float32))
+    windows = []                                          # what each window needs, and nothing more
+    for t in range(0, len(tracks), p.every):
+        a, b = max(0, t - reach), min(len(tracks), t + reach + 1)
+        used = {t + s * r for r in (0, *p.rings) for s in (1, -1)}
+        windows.append(([tracks[i] if i in used else nobody for i in range(a, b)], t - a, frame(t), p))
+    mean = None
+    with _workers(p.processes) if p.processes else nullcontext() as pool:
+        for _ in range(p.passes):
+            error, total = np.zeros(n), np.zeros(n)
+            jobs = [(*w, None if mean is None else mean[w[0][w[1]][0]]) for w in windows]
+            for r in pool.map(_job, jobs) if pool else map(_job, jobs):
+                if r is not None:
+                    error[r[0]] += r[2] * r[1]
+                    total[r[0]] += r[2]
+            mean = np.where(total > 1e-4, error / np.maximum(total, 1e-12), np.nan)
+    return mean
