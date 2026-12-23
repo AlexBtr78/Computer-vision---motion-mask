@@ -89,7 +89,8 @@ unchanged texture bring little on the masks, less than what a change of video br
 ## What still fails
 
 - Hallway: 62 % of the moving pixels are still missed. Frames 460, 500, 540 and 780 are nearly empty: people who stand almost still, or plain dark clothes during a fast pan.
-- The large plain shirt of frame 660 is only partly filled.
+- The large plain shirt of frame 660 is only partly filled, with straight-edged stripes left by the segments.
+- **New weak spot:** a near person who stands still while the camera moves towards them. In hallway 420, V10 marks nearly the whole person: 13.4 % of the static pixels, against 4.3 % with V9. Frame 840 also rises from 6.0 % to 9.2 %, while the plant is now mostly found.
 - More static pixels marked than with V9 on lab-coat and soapbox (shadow of the car).
 - Large plain clothes cut by the border of the image (180).
 - Shadows on ground without texture (parkour 44), where there is nothing to match.
