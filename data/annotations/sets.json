@@ -1,5 +1,5 @@
 {
-  "status": "dev and hallway labels checked by the author of the project on 2026-12-22 (doors of hallway excepted); test labels are drafts",
+  "status": "reviewed by the author of the project on 2026-12-22 and accepted as the ground truth on 2026-12-23",
   "sets": {
     "hallway": [
       "hallway"

@@ -10,8 +10,8 @@
 
 **Status.** The labels and outlines were prepared by Claude (an AI assistant). The author of the project checked
 `loading`, `dance-twirl`, `lab-coat` and the hallway persons and plant on 2026-12-22. Later that day
-the author confirmed the hallway doors and reviewed the test clips twice; the corrections of the second review (fourth version below) have
-not been checked yet. `parkour` and `soapbox` have not been commented on.
+the author confirmed the hallway doors and reviewed the test clips twice; the corrections of the second review are the fourth version below.
+On 2026-12-23 the author accepted the outlines as a whole as the ground truth. `parkour` and `soapbox` were not commented on individually.
 
 ## Changes
 

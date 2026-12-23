@@ -32,7 +32,7 @@ notebooks/           01_step_by_step.ipynb (v1, one frame pair), 02_course_vs_ex
                      03_relief_fusion_objects.ipynb (v3), 04_v4_finale.ipynb (V4, full write-up),
                      05_approche_libre.ipynb (free approach); builders/ regenerate their cells
 data/annotations/    hallway/: real-video ground truth (18 frames, how it was made in its README);
-                     five more clips in a dev and a test set (sets.json, README.md, draft outlines)
+                     five more clips in a dev and a test set (sets.json, README.md, outlines)
 data/clips/          frames of these clips, from scripts/fetch_clips.py (git-ignored)
 data/synthetic/      person_sprite.png (real person cut-out used by the relief benchmark)
 models/              segmentation weights, downloaded on first use (git-ignored)
