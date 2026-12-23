@@ -272,3 +272,115 @@ def real_scores(pred: np.ndarray, gt: np.ndarray) -> dict:
                recall=tp / max(1, tp + fn) if g.any() else np.nan,
                fp_static=100.0 * fp / max(1, int((care & ~g).sum())))
     return out
+
+
+# ---------------------------------------------------------------------------
+# Bodies filmed over a window of frames (choice of the settings of multiframe.py)
+# ---------------------------------------------------------------------------
+@dataclass
+class BodyScene:
+    """Layered scene (as Scene3D) seen by a trembling hand-held camera for n_frames.
+
+    The moving body translates, leans about its feet (rotation) and sways (shear: the feet stay
+    in place).  An optional second person stands still, closer than the wall: it has parallax and
+    must stay out of the mask.  Scored frame: the middle one."""
+    name: str
+    cam_t: tuple = (0.01, 0.0, 0.0)      # steady camera displacement per frame (m)
+    shake_m: float = 0.004               # random camera displacement per frame (m) ...
+    shake_deg: float = 0.25              # ... and rotation (deg)
+    walk: tuple = (0.0, 0.0)             # body translation per frame (m)
+    lean_deg: float = 0.0                # rotation about the feet, per frame
+    sway: float = 0.0                    # amplitude of the shear (px sideways per px of height)
+    height: int = 260
+    x: float = 0.35                      # position of the feet (fraction of the width)
+    static_person: bool = True
+    moving: bool = True                  # False: nobody moves, every detection is an error
+    f: float = 500.0
+    Z_bg: float = 4.0
+    Z_fg: float = 2.2
+    Z_obj: float = 2.8
+    poles: tuple = ((560, 14), (60, 10))
+    walls: tuple = (0.14, 0.80)          # side walls: left of / right of these fractions of the width ...
+    Z_wall: float = 3.0                  # ... closer than the background: straight borders with parallax
+    light: float = 6.0                   # slow change of the light across the image (grey levels)
+    noise: float = 1.5
+    exposure: float = 0.02
+    n_frames: int = 13
+    seed: int = 0
+
+
+def make_body_scene(base_gray: np.ndarray, texture_src: np.ndarray, sc: BodyScene):
+    """Returns dict(frames, gt (bool mask of the middle frame), Hs_gt, t)."""
+    rng = np.random.default_rng(sc.seed)
+    h, w = base_gray.shape
+    K = np.array([[sc.f, 0, w / 2], [0, sc.f, h / 2], [0, 0, 1.0]])
+    rgba = cv2.imread(str(SPRITE), cv2.IMREAD_UNCHANGED)
+    s = sc.height / rgba.shape[0]
+    rgba = cv2.resize(rgba, None, fx=s, fy=s, interpolation=cv2.INTER_AREA if s < 1 else cv2.INTER_LINEAR)
+    spr = cv2.cvtColor(rgba[..., :3], cv2.COLOR_BGR2GRAY).astype(np.float32)
+    alp = rgba[..., 3].astype(np.float32) / 255
+    sh, sw = alp.shape
+
+    def place(A):
+        put = lambda im: cv2.warpAffine(im, A[:2].astype(np.float64), (w, h), flags=cv2.INTER_LINEAR)
+        return put(spr * alp), put(alp)
+
+    pole_img, pole_a = np.zeros((h, w), np.float32), np.zeros((h, w), np.float32)
+    for x, pw in sc.poles:
+        x0 = (x * 7) % (w - pw)
+        bands = np.repeat(rng.uniform(-30, 30, size=h), rng.integers(3, 9, size=h))[:h, None]
+        pole_img[:, x:x + pw] = 0.35 * texture_src[:, x0:x0 + pw] + 40 + bands
+        pole_a[:, x:x + pw] = 1
+    # side walls: plain, softly shaded (as in the hallway), one straight border each
+    wall_img, wall_a = np.zeros((h, w), np.float32), np.zeros((h, w), np.float32)
+    if sc.walls:
+        xs = np.arange(w)
+        for sel in (xs < sc.walls[0] * w, xs >= sc.walls[1] * w):
+            lo, hi = rng.uniform(60, 200, 2)
+            wall_img[:, sel] = np.linspace(lo, hi, sel.sum())
+            wall_a[:, sel] = 1
+        wall_a = cv2.GaussianBlur(wall_a, (0, 0), 0.8, borderType=cv2.BORDER_REPLICATE)
+        wall_img *= wall_a
+    gy, gx = np.mgrid[0:h, 0:w].astype(np.float32)
+    gx, gy = gx / w - 0.5, gy / h - 0.5
+    lit = np.zeros(3)
+    feet = np.array([[1, 0, -sw / 2], [0, 1, -sh], [0, 0, 1.0]])          # origin at the feet
+    mirror = np.diag([-1.0, 1.0, 1.0])
+    stand = lambda px, B: np.array([[1, 0, px], [0, 1, h - 4], [0, 0, 1.0]]) @ B @ feet
+    still = place(stand((sc.x + 0.36) * w, mirror)) if sc.static_person else None
+    phase = rng.uniform(0, 2 * np.pi)
+    mid = sc.n_frames // 2
+    pos, ang = np.zeros(3), np.zeros(2)
+    frames, Hb, gt = [], [], None
+    for t in range(sc.n_frames):
+        if t:
+            pos = pos + np.array(sc.cam_t) + sc.shake_m * rng.standard_normal(3)
+            ang = ang + sc.shake_deg * rng.standard_normal(2)
+        R = _rot(*ang)
+        tt = -R @ pos
+        Hz = lambda Z: plane_homography(K, R, tt, Z)
+        a = np.deg2rad(sc.lean_deg * (t - mid))
+        shear = sc.sway * np.sin(phase + 0.5 * t)
+        B = np.array([[np.cos(a), -np.sin(a) + shear, 0], [np.sin(a), np.cos(a), 0], [0, 0, 1.0]])
+        d = sc.f / sc.Z_obj * np.array(sc.walk) * (t - mid)
+        if not sc.moving:
+            B, d = np.eye(3), np.zeros(2)
+        A = stand(sc.x * w + d[0], B)
+        A[1, 2] += d[1]
+        view = cv2.warpPerspective(base_gray.astype(np.float32), Hz(sc.Z_bg), (w, h), borderMode=cv2.BORDER_REPLICATE)
+        cover = np.zeros((h, w), np.float32)
+        layers = [(wall_img, wall_a, sc.Z_wall)] if sc.walls else []
+        for img, al, Z in layers + ([(*still, sc.Z_obj)] if still else []) + [(*place(A), sc.Z_obj), (pole_img, pole_a, sc.Z_fg)]:
+            edge = cv2.BORDER_REPLICATE if Z == sc.Z_wall else cv2.BORDER_CONSTANT
+            i_, a_ = (cv2.warpPerspective(m, Hz(Z), (w, h), borderMode=edge) for m in (img, al))
+            view = i_ + (1 - a_) * view
+            body = Z == sc.Z_obj
+            cover = a_ if body else cover * (1 - a_)
+        lit = 0.8 * lit + 0.6 * rng.standard_normal(3)
+        view = view + sc.light * (lit[0] * gx + lit[1] * gy + 2 * lit[2] * (gx * gx - 0.08))
+        view = view * (1 + sc.exposure * rng.standard_normal()) + sc.noise * rng.standard_normal(view.shape)
+        frames.append(np.clip(view, 0, 255).astype(np.uint8))
+        Hb.append(Hz(sc.Z_bg))
+        if t == mid:
+            gt = (cover > 0.5) if sc.moving else np.zeros((h, w), bool)
+    return dict(frames=frames, gt=gt, t=mid, Hs_gt=[Hb[i + 1] @ np.linalg.inv(Hb[i]) for i in range(sc.n_frames - 1)])

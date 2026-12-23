@@ -47,6 +47,42 @@
       "method": "free",
       "notebook": "archive/v1-v5/notebooks/05_approche_libre.ipynb",
       "requirements": "archive/v1-v5/requirements-scores-04-05.txt"
+    },
+    "v6": {
+      "title": "8-point camera motion (F by RANSAC), moving blocks, no network",
+      "code": ".",
+      "method": "8point",
+      "pairs": 2,
+      "notebook": "notebooks/06_v6_eight_point.ipynb",
+      "requirements": "requirements.txt"
+    },
+    "v7": {
+      "title": "evidence over several frames, bodies filled by segments, no network",
+      "code": ".",
+      "method": "multi",
+      "notebook": "notebooks/07_v7_several_frames.ipynb",
+      "requirements": "requirements.txt"
+    },
+    "v8": {
+      "title": "V7 + static points at any depth along epipolar lines, no network",
+      "code": ".",
+      "method": "v8",
+      "notebook": "notebooks/08_v8_epipolar_search.ipynb",
+      "requirements": "requirements.txt"
+    },
+    "v9": {
+      "title": "points followed through the video + pixel comparison for the outline, no network",
+      "code": ".",
+      "method": "v9",
+      "notebook": "notebooks/09_v9_followed_points.ipynb",
+      "requirements": "requirements.txt"
+    },
+    "v10": {
+      "title": "V9 + one static 3D scene from nine frames (8-point, triangulation), shadows, clear segments, no network",
+      "code": ".",
+      "method": "v10",
+      "notebook": "notebooks/10_v10_static_scene.ipynb",
+      "requirements": "requirements.txt"
     }
   }
 }
