@@ -14,6 +14,8 @@ Methods (--method):
                are not taken for moving ones; no network (use --step 3)
     v9         points followed through the video say what moves (slow bodies too), a pixel comparison
                says where it ends; no network (use --step 3)
+    v10        v9 + one static 3D scene rebuilt from nine frames: a point that it does not explain moves;
+               shadows recognised by their texture, bodies filled up to static points (use --step 3)
     v4         final course-first version (notebook 04): v3 + rigid lines, fallback epipole,
                registration guard, movable classes; --course for the network-free preset
     8point     v4 without network, camera motion by a hand-written normalized 8-point algorithm,
@@ -57,6 +59,7 @@ from motion_mask.multiframe import MultiParams  # noqa: E402
 from motion_mask.pipeline_multi import stream_masks  # noqa: E402
 from motion_mask.pipeline_v8 import V8  # noqa: E402
 from motion_mask.pipeline_v9 import V9  # noqa: E402
+from motion_mask.pipeline_v10 import V10  # noqa: E402
 from motion_mask.registration import Registration  # noqa: E402
 from motion_mask.pipeline_v4 import preset as v4_preset, process_pair_v4  # noqa: E402
 
@@ -281,10 +284,10 @@ def run_v8(a, frames, wr):
             get.dropped += 1
 
 
-def run_v9(a, frames, wr):
-    """V9: the whole range is read first, to follow the points."""
+def run_v9(a, frames, wr, version=V9):
+    """V9 and V10: the whole range is read first, to follow the points."""
     kept = list(frames)
-    v = V9(lambda i: kept[i][2], len(kept), a.step)
+    v = version(lambda i: kept[i][2], len(kept), a.step)
     for t in range(0, len(kept), a.step):
         r = v.mask(t)
         idx, small, gray = kept[t]
@@ -302,6 +305,10 @@ def run_v9(a, frames, wr):
         g = v.geometry(t, min(r.used, key=lambda j: abs(j - t))) if r.used else None
         reg = Registration(g.H if g else np.eye(3), "projective", len(r.points), len(r.points) - n, float("nan"), g is not None)
         wr.write(idx, r.mask, panels, reg, n)
+
+
+def run_v10(a, frames, wr):
+    run_v9(a, frames, wr, V10)
 
 
 def run_8point(a, frames, wr):
@@ -377,7 +384,7 @@ def main() -> None:
     ap.add_argument("--end", type=int, default=-1, help="last frame index (inclusive), -1 = end")
     ap.add_argument("--step", type=int, default=1, help="frame gap between the two frames of a pair")
     ap.add_argument("--width", type=int, default=640, help="working width (px); the mask is upsampled back")
-    ap.add_argument("--method", choices=["baseline", "course", "v3", "v4", "8point", "multi", "v8", "v9", "free"], default="baseline")
+    ap.add_argument("--method", choices=["baseline", "course", "v3", "v4", "8point", "multi", "v8", "v9", "v10", "free"], default="baseline")
     ap.add_argument("--save-pngs", action="store_true", help="also write lossless PNG masks")
     g = ap.add_argument_group("baseline (v1)")
     g.add_argument("--matcher", choices=["lk", "sift", "orb"], default="lk",
@@ -412,11 +419,11 @@ def main() -> None:
     small = (int(round(W * scale)), int(round(H * scale)))
 
     out_dir = Path(a.out) / (Path(a.video).stem + ("" if a.method == "baseline" else "_" + a.method))
-    extra = {"baseline": "resid_median_px", "course": "diff_median", "v3": "epipole", "v4": "epipole", "8point": "f_inlier_share", "multi": "n_groups", "v8": "compared_with", "v9": "moving_points", "free": "ego_model"}[a.method]
+    extra = {"baseline": "resid_median_px", "course": "diff_median", "v3": "epipole", "v4": "epipole", "8point": "f_inlier_share", "multi": "n_groups", "v8": "compared_with", "v9": "moving_points", "v10": "moving_points", "free": "ego_model"}[a.method]
     a.n_frames = end - a.start + 1
     wr = Writer(out_dir, fps / a.step, (W, H), small, a.save_pngs, extra)
-    frames = read_frames(cap, a.start, end, 1 if a.method in ("free", "v8", "v9") else a.step, small)
-    {"baseline": run_baseline, "course": run_course, "v3": run_v3, "v4": run_v3, "8point": run_8point, "multi": run_multi, "v8": run_v8, "v9": run_v9, "free": run_free}[a.method](a, frames, wr)
+    frames = read_frames(cap, a.start, end, 1 if a.method in ("free", "v8", "v9", "v10") else a.step, small)
+    {"baseline": run_baseline, "course": run_course, "v3": run_v3, "v4": run_v3, "8point": run_8point, "multi": run_multi, "v8": run_v8, "v9": run_v9, "v10": run_v10, "free": run_free}[a.method](a, frames, wr)
     wr.close()
 
 

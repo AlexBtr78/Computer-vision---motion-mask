@@ -76,6 +76,13 @@
       "method": "v9",
       "notebook": "notebooks/09_v9_followed_points.ipynb",
       "requirements": "requirements.txt"
+    },
+    "v10": {
+      "title": "V9 + one static 3D scene from nine frames (8-point, triangulation), shadows, clear segments, no network",
+      "code": ".",
+      "method": "v10",
+      "notebook": "notebooks/10_v10_static_scene.ipynb",
+      "requirements": "requirements.txt"
     }
   }
 }

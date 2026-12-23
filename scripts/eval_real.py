@@ -36,10 +36,12 @@ from motion_mask.pipeline_epipolar import process_video  # noqa: E402
 from motion_mask.pipeline_v3 import V3Params, process_pair_v3, track_memory  # noqa: E402
 from motion_mask.pipeline_v8 import V8  # noqa: E402
 from motion_mask.pipeline_v9 import V9  # noqa: E402
+from motion_mask.pipeline_v10 import V10  # noqa: E402
 from motion_mask.pipeline_v4 import preset, process_pair_v4  # noqa: E402
 
 VIDEO = ROOT / "data/raw/indoor_hallway_handheld_30s.mp4"
 CLIPS = ROOT / "data/clips"
+WHOLE_VIDEO = {"v9": V9, "v10": V10}      # methods that read the video once before the first mask
 _FREE = {}
 _MULTI_MS = [float("nan")]     # time per pair of the last multi mask
 
@@ -127,8 +129,8 @@ def masks_for(method, frames, t, step, memory, params=None, cache=True):
         return mask
     if method == "v8":
         return V8(lambda i: frames(i)[1], frames.n, step, params).mask(t).mask
-    if method == "v9":
-        return v9_of(frames, step, params).mask(t).mask
+    if method in WHOLE_VIDEO:
+        return reader_of(method, frames, step, params).mask(t).mask
     if method == "8point":
         near = [s for s in (t - step, t, t + step) if s >= 0]
         return list(process_video([frames(s)[1] for s in near], 1, params))[near.index(t)].mask
@@ -152,16 +154,16 @@ def masks_for(method, frames, t, step, memory, params=None, cache=True):
     return track_memory(res, memory=memory)[-1] if memory else res[-1].mask
 
 
-def v9_of(frames, step, params=None):
-    """V9 reads the whole video once, to follow its points; kept for the other frames of the video."""
-    key = (step, repr(params))
-    kept = getattr(frames, "v9", None)
+def reader_of(method, frames, step, params=None):
+    """V9 and V10 read the whole video once, to follow its points; kept for the other frames of the video."""
+    key = (method, step, repr(params))
+    kept = getattr(frames, "reader", None)
     if kept is None or kept[0] != key:
         for i in range(frames.n):                      # decoding is not timed
             frames(i)
         t0 = time.perf_counter()
-        v = V9(lambda i: frames(i)[1], frames.n, step, params)
-        frames.v9 = kept = (key, v, 1000 * (time.perf_counter() - t0) / len(range(0, frames.n, step)))
+        v = WHOLE_VIDEO[method](lambda i: frames(i)[1], frames.n, step, params)
+        frames.reader = kept = (key, v, 1000 * (time.perf_counter() - t0) / len(range(0, frames.n, step)))
     return kept[1]
 
 
@@ -203,8 +205,8 @@ def evaluate(methods, step=3, memory=3, out=ROOT / "outputs" / "eval_real.csv", 
                     ms = _MULTI_MS[0]
                 if name == "v8":
                     ms = v8_ms(frames, t, step, params)
-                if name == "v9":                       # the points, shared by all the masks, + the mask
-                    ms += frames.v9[2]
+                if name in WHOLE_VIDEO:                # the points, shared by all the masks, + the mask
+                    ms += frames.reader[2]
                 if cache and name.startswith("free"):
                     ms = np.nan
                 rows.append(dict(method=m, clip=clip, frame=t, **real_scores(mask, g), ms_pair=ms))
@@ -237,7 +239,7 @@ def summarize(rows):
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--methods", nargs="+", default=["v1", "v2", "v3", "v4", "v4-cours"],
-                    help="v1 v2 v3 v4 v4-cours 8point multi multi-outline v8 v9 free")
+                    help="v1 v2 v3 v4 v4-cours 8point multi multi-outline v8 v9 v10 free")
     ap.add_argument("--step", type=int, default=3)
     ap.add_argument("--memory", type=int, default=3)
     ap.add_argument("--set", default="hallway", help="hallway, dev, test, or the name of one clip")
