@@ -1,26 +1,32 @@
 {
  "12": [
   {"label": "M", "what": "person", "davis": [2]},
-  {"label": "M", "what": "bicycle turned by the person", "davis": [1], "holes": true}
+  {"label": "M", "what": "bicycle turned by the person", "davis": [1], "holes": true},
+  {"label": "M", "what": "reflection of the person in the mirror on the wall", "polygon": [[187, 58], [206, 58], [213, 66], [203, 69], [185, 69]]}
  ],
  "22": [
   {"label": "M", "what": "person", "davis": [2]},
-  {"label": "M", "what": "bicycle turned by the person", "davis": [1], "holes": true}
+  {"label": "M", "what": "bicycle turned by the person", "davis": [1], "holes": true},
+  {"label": "M", "what": "reflection of the person in the mirror on the wall", "polygon": [[184, 69], [190, 59], [206, 58], [214, 69]]}
  ],
  "32": [
   {"label": "M", "what": "person", "davis": [2]},
-  {"label": "A", "what": "bicycle, held but still", "davis": [1], "holes": true}
+  {"label": "A", "what": "bicycle, held but still", "davis": [1], "holes": true},
+  {"label": "M", "what": "reflection of the person in the mirror on the wall", "polygon": [[185, 69], [187, 60], [206, 59], [212, 69]]}
  ],
  "42": [
   {"label": "M", "what": "person", "davis": [2]},
-  {"label": "M", "what": "bicycle turned by the person", "davis": [1], "holes": true}
+  {"label": "M", "what": "bicycle turned by the person", "davis": [1], "holes": true},
+  {"label": "M", "what": "reflection of the person in the mirror on the wall", "polygon": [[174, 66], [178, 56], [197, 56], [203, 66]]}
  ],
  "52": [
   {"label": "M", "what": "person", "davis": [2]},
-  {"label": "M", "what": "bicycle turned by the person", "davis": [1], "holes": true}
+  {"label": "M", "what": "bicycle turned by the person", "davis": [1], "holes": true},
+  {"label": "M", "what": "reflection of the person in the mirror on the wall", "polygon": [[172, 39], [174, 29], [197, 29], [204, 40]]}
  ],
  "62": [
   {"label": "M", "what": "person", "davis": [2]},
-  {"label": "M", "what": "bicycle turned by the person", "davis": [1], "holes": true}
+  {"label": "M", "what": "bicycle turned by the person", "davis": [1], "holes": true},
+  {"label": "M", "what": "reflection of the person in the mirror on the wall", "polygon": [[181, 44], [187, 34], [203, 34], [213, 50], [208, 50], [204, 44]]}
  ]
 }

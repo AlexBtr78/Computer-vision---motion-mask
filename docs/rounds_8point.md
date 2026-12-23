@@ -2,20 +2,30 @@
 
 Goal: replace V4's plane + parallax camera model by the normalized 8-point fundamental matrix of Lecture 5, without any network. Baseline: V4 without network (`v4-cours`).
 
-Settings were chosen on synthetic points (`scripts/benchmark_fundamental.py`) and synthetic scenes where possible. The 18 hallway frames and the 12 development frames (`loading`, `dance-twirl`) were used to accept or reject a change, so their scores are not a final result. The test clips were not used.
+Settings were chosen on synthetic points (`scripts/benchmark_fundamental.py`) and synthetic scenes where possible. The hallway frames and two development clips (`loading`, `dance-twirl`) were used to accept or reject a change, so their scores are not a final result. `parkour`, `soapbox` and `lab-coat` were scored only after every choice was made. The clips of the test set were not used.
 
 ## Result
 
+Labels as corrected on 2026-12-22 (commit 0395789); scores with the earlier labels are not comparable.
+
 | | set | IoU | static pixels wrongly marked | time per frame pair |
 |---|---|---|---|---|
-| V4 without network | development (12 frames) | 0.42 | 3.9 % | 663 ms |
-| **8-point** (`--method 8point`) | development | **0.47** | **1.7 %** | **487 ms** |
-| V4 without network | hallway (18 frames) | 0.09 | 1.2 % | 442 ms |
-| 8-point | hallway | 0.09 | 0.9 % | 394 ms |
+| V4 without network | development (5 clips, 30 frames) | 0.37 | 8.1 % | 1082 ms |
+| **8-point** (`--method 8point`) | development | 0.37 | **2.4 %** | **755 ms** |
+| V4 without network | hallway (18 frames) | 0.08 | 1.0 % | 785 ms |
+| 8-point | hallway | 0.07 | 0.9 % | 537 ms |
 
-`python scripts/eval_real.py --set dev --methods 8point v4-cours --memory 0`, on a 4-core CPU. Both rows use the faster block matching of round 6.
+`python scripts/eval_real.py --set dev --methods 8point v4-cours --memory 0`, 4-core CPU. Times depend on the load of the machine: an earlier run of the same code took 394 ms (8-point) and 442 ms (V4) on the hallway. Compare only the times of one run.
 
-The mask is made of the moving 8x8 blocks, without any filling. On the hallway video people wear plain clothes, so most of a body gives no evidence: recall is 0.09. The body-filling stage has to complete them.
+| clip (IoU, wrongly marked) | V4 without network | homography only | 8-point |
+|---|---|---|---|
+| loading | 0.21, 4.8 % | 0.20, 3.1 % | 0.18, 2.2 % |
+| dance-twirl | 0.64, 3.0 % | 0.76, 1.3 % | 0.77, 1.2 % |
+| parkour (not used for choices) | 0.16, 10.3 % | 0.17, 8.7 % | 0.25, 4.4 % |
+| soapbox (not used for choices) | 0.48, 10.9 % | 0.34, 2.3 % | 0.28, 2.1 % |
+| lab-coat (not used for choices, nobody moves) | 11.6 % | 5.8 % | 2.0 % |
+
+The mask is made of the moving 8x8 blocks, without any filling. On the hallway video people wear plain clothes, so most of a body gives no evidence: recall is 0.07. The body-filling stage has to complete them.
 
 ## What the 8-point matrix itself brings
 
@@ -23,14 +33,15 @@ Everything else equal (`python scripts/ablate_epipolar.py`; wrongly marked pixel
 
 | camera model | hallway IoU | development IoU |
 |---|---|---|
-| homography only | 0.120 (1.38 %) | 0.476 (2.25 %) |
-| 8-point, RANSAC (default) | 0.088 (0.93 %) | 0.468 (1.73 %) |
-| 8-point, Tukey | 0.105 (0.93 %) | 0.451 (1.73 %) |
-| 8-point, strips left out (ours) | 0.113 (1.00 %) | 0.462 (1.77 %) |
+| homography only | 0.103 (1.31 %) | 0.368 (4.23 %) |
+| 8-point, RANSAC (default) | 0.072 (0.92 %) | 0.370 (2.36 %) |
+| 8-point, Tukey | 0.086 (0.92 %) | 0.360 (2.30 %) |
+| 8-point, strips left out (ours) | 0.095 (0.94 %) | 0.371 (2.35 %) |
 
-- Against the homography alone: 23 to 33 % fewer false positives, but slightly lower IoU. A person who moves along the epipolar line looks like relief and is lost.
-- Where it works: around frame 380 of the hallway video two people stand still while the camera moves sideways. The wall edge and one of the people are off the plane of the homography, and F explains most of them as relief.
-- F was used in 50 % of the hallway comparisons and 79 % of the development ones. In the others too few blocks show parallax, F is not determined, and the homography is kept.
+- Against the homography alone, false positives drop by 44 % on the development clips and 30 % on the hallway. IoU is the same on the development clips and lower on the hallway.
+- The gain is largest where the scene has depth and the camera travels: `parkour` (8.7 to 4.4 %) and `lab-coat` (5.8 to 2.0 %).
+- The price: a person or vehicle that moves along the epipolar line looks like relief and is lost (`soapbox`: IoU 0.34 to 0.28).
+- F was used in 50 % of the hallway comparisons and 90 % of the development ones. In the others too few blocks show parallax, F is not determined, and the homography is kept.
 - With so few frames, IoU differences of 0.01 to 0.03 are within the noise. The outlier steps cannot be ranked on them.
 
 ## Rounds
@@ -51,13 +62,13 @@ Everything else equal (`python scripts/ablate_epipolar.py`; wrongly marked pixel
 | 10 | Morphology, connected components and regions closed by edges are not called for by any slide | Measure the residual on whole 8x8 blocks, one shift along the epipolar line per block; mask = moving blocks | IoU 0.05 -> 0.11 hallway, 0.45 -> 0.46 development, recall 0.06 -> 0.12 and 0.38 -> 0.53; wrongly marked 0.2 -> 1.0 % and 0.7 -> 1.8 % | yes |
 | 11 | The strips rule of round 2 is our own, not a documented method | RANSAC as default, solved for all samples at once (78 -> 15 ms) | IoU 0.11 -> 0.09 hallway, 0.46 -> 0.47 development: within the noise. Synthetic points: 0.51 px against 0.38 px for the strips | yes |
 
-Rounds 1 to 9 were measured with V4's later stages (`course_rules=False`), rounds 10 and 11 follow the rule on allowed techniques. Rounds 7 to 9 brought no clear gain in this stage.
+All rounds were measured with the earlier labels, and "development" means `loading` and `dance-twirl` there. Rounds 1 to 9 were measured with V4's later stages (`course_rules=False`), rounds 10 and 11 follow the rule on allowed techniques. Rounds 7 to 9 brought no clear gain in this stage.
 
 ## Limits
 
 - Motion along the epipolar line is invisible with two frames. On layered synthetic scenes (one flat wall, a few poles, one person) this costs most of the recall: 0.26 with the homography alone, 0.06 with F.
 - F needs relief spread over the image. A flat wall, or a camera that only rotates, leaves it undetermined.
-- `loading` shows it too: 0.18 IoU against 0.21 for V4 without network, for 2.2 % instead of 4.8 % of wrong static pixels.
+- `loading` and `soapbox` show it on real clips.
 
 ## What the slides call for
 

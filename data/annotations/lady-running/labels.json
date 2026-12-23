@@ -1,38 +1,42 @@
 {
  "12": [
   {"label": "M", "what": "jogging person and what they hold", "davis": [1, 2]},
-  {"label": "A", "what": "person in green, walks slowly in the background", "box": [14, 51, 98, 207]},
-  {"label": "A", "what": "channel logo drawn on the video", "area": [536, 18, 614, 54]},
-  {"label": "A", "what": "other people, where they move slightly", "crowd": true}
+  {"label": "M", "what": "person in green walking in the background", "box": [14, 51, 98, 207]},
+  {"label": "M", "what": "person in green walking in the background, visible part (jacket)", "box": [0, 96, 20, 136]},
+  {"label": "S", "what": "every other person, seated or standing in place"}
  ],
  "21": [
   {"label": "M", "what": "jogging person and what they hold", "davis": [1, 2]},
-  {"label": "A", "what": "person in green, walks slowly in the background", "box": [141, 37, 198, 206]},
-  {"label": "A", "what": "channel logo drawn on the video", "area": [536, 18, 614, 54]},
-  {"label": "A", "what": "other people, where they move slightly", "crowd": true}
+  {"label": "M", "what": "person in green walking in the background", "box": [137, 37, 198, 206]},
+  {"label": "M", "what": "person in a dark cardigan, walking at about the speed of the camera", "box": [1, 27, 49, 110], "points": [[25, 76], [10, 40]]},
+  {"label": "S", "what": "every other person, seated or standing in place"}
  ],
  "30": [
   {"label": "M", "what": "jogging person and what they hold", "davis": [1, 2]},
-  {"label": "A", "what": "person in green, walks slowly in the background", "box": [226, 18, 271, 200]},
-  {"label": "A", "what": "channel logo drawn on the video", "area": [536, 18, 614, 54]},
-  {"label": "A", "what": "other people, where they move slightly", "crowd": true}
+  {"label": "M", "what": "person in green walking in the background", "box": [226, 18, 271, 128]},
+  {"label": "M", "what": "person in green walking in the background, visible part", "box": [234, 150, 271, 200]},
+  {"label": "M", "what": "person in a dark cardigan, walking at about the speed of the camera", "box": [78, 12, 133, 93], "points": [[110, 56], [94, 25]]},
+  {"label": "S", "what": "every other person, seated or standing in place"}
  ],
  "40": [
   {"label": "M", "what": "jogging person and what they hold", "davis": [1, 2]},
-  {"label": "A", "what": "person in green, walks slowly in the background", "box": [331, 58, 380, 137]},
-  {"label": "A", "what": "channel logo drawn on the video", "area": [536, 18, 614, 54]},
-  {"label": "A", "what": "other people, where they move slightly", "crowd": true}
+  {"label": "M", "what": "person in green walking in the background, visible part (hair)", "box": [271, 25, 297, 40]},
+  {"label": "M", "what": "person in green walking in the background, visible part (shoe)", "box": [249, 203, 272, 219]},
+  {"label": "M", "what": "person in a dark cardigan, walking at about the speed of the camera", "box": [94, 18, 166, 118], "points": [[139, 64], [124, 31]], "avoid": [[113, 110], [118, 100]]},
+  {"label": "S", "what": "every other person, seated or standing in place"}
  ],
  "49": [
   {"label": "M", "what": "jogging person and what they hold", "davis": [1, 2]},
-  {"label": "A", "what": "person in green, walks slowly in the background", "box": [296, 40, 340, 95]},
-  {"label": "A", "what": "channel logo drawn on the video", "area": [536, 18, 614, 54]},
-  {"label": "A", "what": "other people, where they move slightly", "crowd": true}
+  {"label": "M", "what": "person in green walking in the background", "box": [296, 40, 340, 95]},
+  {"label": "M", "what": "person in green walking in the background, visible part (foot)", "box": [344, 222, 371, 263]},
+  {"label": "M", "what": "person in a dark cardigan, walking at about the speed of the camera", "box": [125, 30, 183, 141], "points": [[160, 82], [142, 43]]},
+  {"label": "S", "what": "every other person, seated or standing in place"}
  ],
  "58": [
   {"label": "M", "what": "jogging person and what they hold", "davis": [1, 2]},
-  {"label": "A", "what": "person in green, walks slowly in the background", "box": [325, 35, 375, 94]},
-  {"label": "A", "what": "channel logo drawn on the video", "area": [536, 18, 614, 54]},
-  {"label": "A", "what": "other people, where they move slightly", "crowd": true}
+  {"label": "M", "what": "person in green walking in the background", "box": [325, 35, 375, 94]},
+  {"label": "M", "what": "person in green walking in the background, visible part (shoe)", "box": [314, 272, 329, 285]},
+  {"label": "M", "what": "person in a dark cardigan, walking at about the speed of the camera", "box": [139, 29, 199, 239], "points": [[177, 90], [158, 43]]},
+  {"label": "S", "what": "every other person, seated or standing in place"}
  ]
 }
