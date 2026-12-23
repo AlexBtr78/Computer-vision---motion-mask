@@ -1,0 +1,49 @@
+{
+ "12": [
+  {"label": "M", "what": "dancers", "davis": [1, 2, 3, 4, 5, 6, 7, 8]},
+  {"label": "S", "what": "person staying in place", "box": [65, 67, 81, 98], "points": [[67, 88]]},
+  {"label": "M", "what": "person dancing in the background", "box": [65, 68, 81, 168], "points": [[71, 163]]},
+  {"label": "M", "what": "person dancing in the background", "box": [130, 71, 158, 163], "points": [[146, 127]]},
+  {"label": "S", "what": "person staying in place", "box": [338, 89, 375, 154], "points": [[363, 100]]},
+  {"label": "S", "what": "person staying in place", "box": [349, 89, 375, 117], "points": [[369, 108]]},
+  {"label": "M", "what": "shoe of a dancer at the image edge", "box": [621, 228, 640, 252]}
+ ],
+ "23": [
+  {"label": "M", "what": "dancers", "davis": [1, 2, 3, 4, 5, 6, 7, 8]},
+  {"label": "M", "what": "person dancing in the background", "box": [32, 68, 93, 172], "points": [[61, 120]]},
+  {"label": "M", "what": "person dancing in the background", "box": [128, 70, 161, 163], "points": [[140, 94]]}
+ ],
+ "34": [
+  {"label": "M", "what": "dancers", "davis": [1, 2, 3, 4, 5, 6, 7, 8]},
+  {"label": "M", "what": "person dancing in the background", "box": [41, 67, 80, 169], "points": [[53, 91]]},
+  {"label": "M", "what": "person dancing in the background", "box": [129, 68, 149, 163], "points": [[145, 147]]}
+ ],
+ "44": [
+  {"label": "M", "what": "dancers", "davis": [1, 2, 3, 4, 5, 6, 7, 8]},
+  {"label": "M", "what": "person dancing in the background", "box": [1, 61, 63, 191], "points": [[10, 131]]},
+  {"label": "M", "what": "person dancing in the background", "box": [80, 76, 130, 161], "points": [[106, 122]]},
+  {"label": "M", "what": "person dancing in the background", "box": [594, 131, 639, 280], "points": [[630, 257]]},
+  {"label": "M", "what": "person dancing in the background", "box": [609, 209, 639, 280], "points": [[630, 257]]}
+ ],
+ "55": [
+  {"label": "M", "what": "dancers", "davis": [1, 2, 3, 4, 5, 6, 7, 8]},
+  {"label": "S", "what": "person staying in place", "box": [1, 64, 11, 176], "points": [[6, 93]]},
+  {"label": "S", "what": "person staying in place", "box": [8, 117, 20, 169], "points": [[14, 137]]},
+  {"label": "S", "what": "person staying in place", "box": [29, 66, 58, 166], "points": [[46, 120]]},
+  {"label": "M", "what": "person dancing in the background", "box": [52, 45, 91, 184], "points": [[70, 71]]},
+  {"label": "M", "what": "person dancing in the background", "box": [152, 65, 172, 91], "points": [[166, 72]]},
+  {"label": "M", "what": "person dancing in the background", "box": [225, 64, 247, 154], "points": [[236, 86]]},
+  {"label": "S", "what": "person staying in place", "box": [431, 78, 473, 150], "points": [[459, 90]]}
+ ],
+ "66": [
+  {"label": "M", "what": "dancers", "davis": [1, 2, 3, 4, 5, 6, 7, 8]},
+  {"label": "S", "what": "person staying in place", "box": [6, 55, 42, 181], "points": [[22, 104]]},
+  {"label": "S", "what": "person staying in place", "box": [33, 60, 63, 172], "points": [[49, 87]]},
+  {"label": "S", "what": "person staying in place", "box": [58, 118, 70, 166], "points": [[64, 136]]},
+  {"label": "S", "what": "person staying in place", "box": [78, 64, 108, 163], "points": [[94, 116]]},
+  {"label": "M", "what": "person dancing in the background", "box": [96, 58, 163, 182], "points": [[127, 87]]},
+  {"label": "M", "what": "person dancing in the background", "box": [187, 69, 216, 154], "points": [[199, 101]]},
+  {"label": "M", "what": "person dancing in the background", "box": [266, 59, 283, 137], "points": [[274, 67]]},
+  {"label": "S", "what": "person staying in place", "box": [481, 76, 528, 150], "points": [[512, 88]]}
+ ]
+}

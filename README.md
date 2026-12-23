@@ -52,11 +52,14 @@ src/motion_mask/     v1: registration.py, flow.py, pipeline.py
 src/motion_free/     the free approach: flow.py (RAFT), ego.py (F / H by MAGSAC++),
                      depth.py (Depth Anything V2), objects.py (YOLO11m-seg + ByteTrack), pipeline.py
 scripts/             run_pipeline.py (command line), benchmark.py (synthetic benchmarks),
-                     eval_real.py (scores on the annotated frames)
+                     eval_real.py (scores and time per pair on the annotated frames),
+                     fetch_clips.py (frames of the dev and test clips)
 notebooks/           01_step_by_step.ipynb (v1, one frame pair), 02_course_vs_external.ipynb (v1 vs v2),
                      03_relief_fusion_objects.ipynb (v3), 04_v4_finale.ipynb (V4, full write-up),
                      05_approche_libre.ipynb (free approach); builders/ regenerate their cells
-data/annotations/    hallway/: real-video ground truth (18 frames, how it was made in its README)
+data/annotations/    hallway/: real-video ground truth (18 frames, how it was made in its README);
+                     five more clips in a dev and a test set (sets.json, README.md, outlines)
+data/clips/          frames of these clips, from scripts/fetch_clips.py (git-ignored)
 data/synthetic/      person_sprite.png (real person cut-out used by the relief benchmark)
 models/              segmentation weights, downloaded on first use (git-ignored)
 docs/                notes (course vs external resources)
@@ -99,6 +102,14 @@ python scripts/run_pipeline.py --method v4 --start 60 --end 330 --step 3 --memor
 python scripts/run_pipeline.py --method v4 --course --start 60 --end 330 --step 3   # no network
 python scripts/run_pipeline.py --method free --start 60 --end 200 --step 3         # ~20 s per pair on CPU
 python scripts/eval_real.py --methods v1 v3 v4 v4-cours free                      # annotated frames
+```
+
+Development and test clips (see [`data/annotations/README.md`](data/annotations/README.md)). The test clips are for the final score only:
+
+```bash
+python scripts/fetch_clips.py --set dev             # 1.6 GB download, once (--set test: 0.8 GB)
+python scripts/eval_real.py --set dev               # use this while improving a method
+python scripts/eval_real.py --set test --final      # final score, never to choose a setting
 ```
 
 v3 (relief + moving blocks + objects + memory), and its benchmark on scenes with relief:

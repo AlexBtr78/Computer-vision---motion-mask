@@ -1,0 +1,104 @@
+{
+  "status": "reviewed by the author of the project on 2026-12-22 and accepted as the ground truth on 2026-12-23",
+  "sets": {
+    "hallway": [
+      "hallway"
+    ],
+    "dev": [
+      "loading",
+      "dance-twirl",
+      "parkour",
+      "soapbox",
+      "lab-coat"
+    ],
+    "test": [
+      "lady-running",
+      "lindy-hop",
+      "bike-packing",
+      "stroller",
+      "skate-park"
+    ]
+  },
+  "clips": {
+    "loading": {
+      "n_frames": 50,
+      "uncut": true,
+      "scene": "indoor shop, person carrying a box past a second person; hand-held pan",
+      "source": "https://www.youtube.com/watch?v=C35Rnl81jnc",
+      "license": "terms of the source page, owned by its creator",
+      "archive": "tapvid"
+    },
+    "dance-twirl": {
+      "n_frames": 90,
+      "uncut": true,
+      "scene": "outdoor show, one dancer in front of a seated crowd; hand-held pan",
+      "source": "filmed by the DAVIS authors",
+      "license": "CC BY-NC 4.0",
+      "archive": "tapvid"
+    },
+    "parkour": {
+      "n_frames": 100,
+      "uncut": true,
+      "scene": "outdoor, one runner followed by a fast pan, strong relief (wall, fence)",
+      "source": "https://www.youtube.com/watch?v=cpcUARb6p0c",
+      "license": "terms of the source page, owned by its creator",
+      "archive": "tapvid"
+    },
+    "soapbox": {
+      "n_frames": 99,
+      "uncut": true,
+      "scene": "outdoor street, cart with driver and pusher, spectators standing; fast pan",
+      "source": "filmed by the DAVIS authors",
+      "license": "CC BY-NC 4.0",
+      "archive": "tapvid"
+    },
+    "lab-coat": {
+      "n_frames": 47,
+      "uncut": true,
+      "scene": "outdoor field, camera approaches three people who stand still (no moving object: measures false positives)",
+      "source": "https://www.youtube.com/watch?v=5IElrBQ5wb4",
+      "license": "terms of the source page, owned by its creator",
+      "archive": "tapvid"
+    },
+    "lady-running": {
+      "n_frames": 65,
+      "uncut": true,
+      "scene": "indoor cafe, one person jogs away between tables, others seated or standing; hand-held camera follows",
+      "source": "https://youtu.be/dOFv-Bl1IsQ?t=214",
+      "license": "terms of the source page, owned by its creator",
+      "archive": "davis"
+    },
+    "lindy-hop": {
+      "n_frames": 73,
+      "uncut": true,
+      "scene": "indoor dance hall, many moving people from large to small; slow hand-held pan",
+      "source": "https://www.youtube.com/watch?v=w7wjhGr1mBw",
+      "license": "terms of the source page, owned by its creator",
+      "archive": "davis"
+    },
+    "bike-packing": {
+      "n_frames": 69,
+      "uncut": true,
+      "scene": "indoor living room, one person turns a bicycle; hand-held camera, almost still then short moves",
+      "source": "https://www.youtube.com/watch?v=2JMcuDkvX8I",
+      "license": "terms of the source page, owned by its creator",
+      "archive": "davis"
+    },
+    "stroller": {
+      "n_frames": 91,
+      "uncut": true,
+      "scene": "street, one person pushes a stroller past a shop window with reflections; hand-held pan",
+      "source": "filmed by the DAVIS authors",
+      "license": "CC BY-NC 4.0",
+      "archive": "davis"
+    },
+    "skate-park": {
+      "n_frames": 80,
+      "uncut": true,
+      "scene": "outdoor bowl, one small skater, standing people far away; slow pan",
+      "source": "https://www.videezy.com/sports/3970-skateboarder-riding-around-a-bowl-at-venice-beach-4k",
+      "license": "terms of the source page, owned by its creator",
+      "archive": "davis"
+    }
+  }
+}

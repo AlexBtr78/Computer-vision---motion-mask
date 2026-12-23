@@ -1,0 +1,26 @@
+{
+ "12": [
+  {"label": "M", "what": "dancer", "box": [252, 23, 375, 332]},
+  {"label": "A", "what": "spectators, where they move slightly", "crowd": true}
+ ],
+ "26": [
+  {"label": "M", "what": "dancer", "box": [268, 63, 390, 344]},
+  {"label": "A", "what": "spectators, where they move slightly", "crowd": true}
+ ],
+ "40": [
+  {"label": "M", "what": "dancer", "box": [263, 16, 433, 358]},
+  {"label": "A", "what": "spectators, where they move slightly", "crowd": true}
+ ],
+ "55": [
+  {"label": "M", "what": "dancer", "box": [229, 24, 398, 358]},
+  {"label": "A", "what": "spectators, where they move slightly", "crowd": true}
+ ],
+ "69": [
+  {"label": "M", "what": "dancer", "box": [229, 62, 412, 356]},
+  {"label": "A", "what": "spectators, where they move slightly", "crowd": true}
+ ],
+ "83": [
+  {"label": "M", "what": "dancer", "box": [210, 0, 384, 357]},
+  {"label": "A", "what": "spectators, where they move slightly", "crowd": true}
+ ]
+}

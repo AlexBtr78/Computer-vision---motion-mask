@@ -1,16 +1,23 @@
 #!/usr/bin/env python3
-"""Score the methods on the 18 annotated frames of the hallway video.
+"""Score the methods on the annotated frames of the real videos.
 
     python scripts/eval_real.py [--methods v1 v2 v3 v4 v4-cours] [--step 3] [--memory 3]
+    python scripts/eval_real.py --set dev               # or one clip: --set loading
+    python scripts/eval_real.py --set test --final      # final score only, never to choose a setting
+
+Sets (data/annotations/sets.json): hallway (18 frames, settings of V1 to V5 were chosen on them), dev (free to
+use while improving a method), test (kept for the final score).
 
 Each annotated frame t is scored with the mask of the pair (t, t+step).  With --memory K,
 the K previous pairs (t - K*step ... t) are processed too, so that the temporal memory of
-v3/v4 has its history.  Writes outputs/eval_real.csv.
+v3/v4 has its history.  Writes outputs/eval_real.csv (eval_real_<set>.csv for the other sets).
+The time is the mean per processed pair (frames already in memory, networks already loaded).
 """
 from __future__ import annotations
 
 import argparse
 import csv
+import json
 import sys
 import time
 from pathlib import Path
@@ -21,13 +28,28 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from motion_mask import Params, process_pair  # noqa: E402
-from motion_mask.evaluation import load_real_gt, real_scores  # noqa: E402
+from motion_mask.evaluation import ANNOTATIONS, load_real_gt, real_scores  # noqa: E402
 from motion_mask.pipeline_course import process_pair_course  # noqa: E402
 from motion_mask.pipeline_v3 import V3Params, process_pair_v3, track_memory  # noqa: E402
 from motion_mask.pipeline_v4 import preset, process_pair_v4  # noqa: E402
 
 VIDEO = ROOT / "data/raw/indoor_hallway_handheld_30s.mp4"
+CLIPS = ROOT / "data/clips"
 _FREE = {}
+
+
+def clips_of(name):
+    """Clips of a set, or the clip itself."""
+    sets = json.loads((ANNOTATIONS / "sets.json").read_text())["sets"]
+    if name in sets:
+        return sets[name]
+    if any(name in clips for clips in sets.values()):
+        return [name]
+    raise SystemExit(f"unknown set or clip: {name}")
+
+
+def is_test(name):
+    return bool(set(clips_of(name)) & set(clips_of("test")))
 
 
 def free_segmenter(params=None):
@@ -47,20 +69,35 @@ def free_segmenter(params=None):
 
 
 class Frames:
-    def __init__(self, width=640):
-        self.cap = cv2.VideoCapture(str(VIDEO)); self.width = width; self.cache = {}
+    def __init__(self, width=640, clip="hallway"):
+        self.clip = clip; self.width = width; self.cache = {}
+        self.cap = cv2.VideoCapture(str(VIDEO)) if clip == "hallway" else None
+        if self.cap is None and not (CLIPS / clip).is_dir():
+            raise SystemExit(f"no frames for {clip}: run python scripts/fetch_clips.py --set dev (or test)")
+
+    def read(self, i):
+        if self.cap is None:
+            return cv2.imread(str(CLIPS / self.clip / f"{i:03d}.png"))
+        self.cap.set(cv2.CAP_PROP_POS_FRAMES, i)
+        return self.cap.read()[1]
 
     def __call__(self, i):
         if i not in self.cache:
-            self.cap.set(cv2.CAP_PROP_POS_FRAMES, i); ok, f = self.cap.read()
+            f = self.read(i)
             s = self.width / f.shape[1]
             small = cv2.resize(f, (self.width, round(f.shape[0] * s)), interpolation=cv2.INTER_AREA)
             self.cache[i] = (small, cv2.cvtColor(small, cv2.COLOR_BGR2GRAY))
         return self.cache[i]
 
 
-def masks_for(method, frames, t, step, memory, params=None):
-    """Mask of pair (t, t+step) for one method (with history when it has a memory)."""
+def pairs_for(method, memory):
+    """Number of pairs masks_for processes for one annotated frame."""
+    return 1 if method in ("v1", "v2") else (max(memory, 4) if method.startswith("free") else memory) + 1
+
+
+def masks_for(method, frames, t, step, memory, params=None, cache=True):
+    """Mask of pair (t, t+step) for one method (with history when it has a memory).
+    cache: let the free approach keep its flow and depth maps in outputs/cache."""
     if method == "v1":
         return process_pair(frames(t)[1], frames(t + step)[1], Params()).mask
     if method == "v2":
@@ -68,7 +105,8 @@ def masks_for(method, frames, t, step, memory, params=None):
     if method.startswith("free"):
         seg_ = free_segmenter(params)
         seg_.reset()
-        seg_.cache_dir = ROOT / "outputs" / "cache"
+        folder = ROOT / "outputs" / "cache"
+        seg_.cache_dir = (folder if frames.clip == "hallway" else folder / frames.clip) if cache else None
         r = None
         for s in [t - k * step for k in range(max(memory, 4), -1, -1)]:
             r = seg_.process(lambda i: frames(i)[0], s, step)
@@ -84,16 +122,29 @@ def masks_for(method, frames, t, step, memory, params=None):
     return track_memory(res, memory=memory)[-1] if memory else res[-1].mask
 
 
-def evaluate(methods, step=3, memory=3, out=ROOT / "outputs" / "eval_real.csv", custom=None, verbose=True):
-    gt = load_real_gt()
-    frames = Frames()
+def evaluate(methods, step=3, memory=3, out=ROOT / "outputs" / "eval_real.csv", custom=None, verbose=True,
+             clips=("hallway",), cache=True):
+    """One row per method, clip and annotated frame.  ms_pair is empty for the free approach when
+    cache is on, since the maps may come from the disk."""
+    data = [(c, Frames(clip=c), load_real_gt(c)) for c in clips]
     rows = []
     for m in methods:
+        name, params = (m, None) if custom is None else custom[m]
         t0 = time.time()
-        for t, g in gt.items():
-            mask = masks_for(m if custom is None else custom[m][0], frames, t, step, memory,
-                             None if custom is None else custom[m][1])
-            rows.append(dict(method=m, frame=t, **real_scores(mask, g)))
+        first = True
+        for clip, frames, gt in data:
+            for t, g in gt.items():
+                for i in range(max(0, t - 4 * step), t + 2 * step + 1):     # decoding is not timed
+                    frames(i)
+                if first:                                                   # nor is loading the networks
+                    masks_for(name, frames, t, step, memory, params, cache)
+                    first = False
+                t1 = time.perf_counter()
+                mask = masks_for(name, frames, t, step, memory, params, cache)
+                ms = 1000 * (time.perf_counter() - t1) / pairs_for(name, memory)
+                if cache and name.startswith("free"):
+                    ms = np.nan
+                rows.append(dict(method=m, clip=clip, frame=t, **real_scores(mask, g), ms_pair=ms))
         if verbose:
             print(f"{m}: {time.time() - t0:.0f}s", flush=True)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -102,12 +153,22 @@ def evaluate(methods, step=3, memory=3, out=ROOT / "outputs" / "eval_real.csv", 
     return rows
 
 
+def mean(rows, key):
+    """Mean over the frames where the score exists (no IoU without a moving object)."""
+    v = [r[key] for r in rows if not np.isnan(r[key])]
+    return float(np.mean(v)) if v else float("nan")
+
+
 def summarize(rows):
-    print(f"{'méthode':16s}{'IoU moy.':>10s}{'précision':>11s}{'rappel':>9s}{'faux pos. (% statique)':>25s}")
+    print(f"{'méthode':16s}{'vidéo':14s}{'IoU moy.':>10s}{'précision':>11s}{'rappel':>9s}"
+          f"{'faux pos. (% statique)':>25s}{'ms/paire':>10s}")
     for m in dict.fromkeys(r["method"] for r in rows):
-        rr = [r for r in rows if r["method"] == m]
-        f = lambda k: np.nanmean([r[k] for r in rr])
-        print(f"{m:16s}{f('iou'):10.2f}{f('precision'):11.2f}{f('recall'):9.2f}{f('fp_static'):25.2f}")
+        rm = [r for r in rows if r["method"] == m]
+        clips = list(dict.fromkeys(r["clip"] for r in rm))
+        for c in clips + (["(toutes)"] if len(clips) > 1 else []):
+            rr = [r for r in rm if c in (r["clip"], "(toutes)")]
+            print(f"{m:16s}{c:14s}{mean(rr, 'iou'):10.2f}{mean(rr, 'precision'):11.2f}{mean(rr, 'recall'):9.2f}"
+                  f"{mean(rr, 'fp_static'):25.2f}{mean(rr, 'ms_pair'):10.0f}")
 
 
 if __name__ == "__main__":
@@ -116,5 +177,12 @@ if __name__ == "__main__":
                     help="v1 v2 v3 v4 v4-cours free")
     ap.add_argument("--step", type=int, default=3)
     ap.add_argument("--memory", type=int, default=3)
+    ap.add_argument("--set", default="hallway", help="hallway, dev, test, or the name of one clip")
+    ap.add_argument("--final", action="store_true", help="required for the test clips")
+    ap.add_argument("--no-cache", action="store_true", help="recompute the maps of the free approach, to time it")
     a = ap.parse_args()
-    summarize(evaluate(a.methods, a.step, a.memory))
+    if is_test(a.set) and not a.final:
+        ap.error("the test clips are kept for the final score: work with --set dev, or add --final")
+    name = "eval_real.csv" if a.set == "hallway" else f"eval_real_{a.set}.csv"
+    summarize(evaluate(a.methods, a.step, a.memory, ROOT / "outputs" / name,
+                       clips=clips_of(a.set), cache=not a.no_cache))
